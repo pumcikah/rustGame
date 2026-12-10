@@ -1,0 +1,45 @@
+====================================================================
+  SHRINE NOCTURNE  -  STANDALONE BUILD & LOCAL LAN PVP GUIDE
+====================================================================
+
+HOW TO START:
+  Double-click "ShrineNocturne.exe" (or "Play Shrine Nocturne.bat").
+  Everything (all 3D Blender models, textures, shaders, and maps) is
+  bundled inside the single ShrineNocturne.exe file! You can copy or
+  send ShrineNocturne.exe to any Windows PC and run it immediately.
+
+HOW TO PLAY LOCAL PVP (OPEN COLOSSEUM):
+  1. Both players launch ShrineNocturne.exe and optionally forge
+     their custom Slot 4 Vessel in VESSEL FORGE first!
+     (Your custom Vessel saves to custom_vessel.cfg next to the exe.)
+
+  2. On the Main Menu, both players click:
+       LOCAL PVP // COLOSSEUM DUEL
+
+  3. PLAYER 1 (HOST):
+     - Enter your Callsign (optional) and click:
+         HOST LAN SERVER (PORT 7878)
+     - Your local LAN IP (e.g., 192.168.x.x:7878) is displayed on
+       screen and automatically broadcast over your Wi-Fi / LAN!
+     - If Windows Firewall prompts, click "Allow access" on Private
+       networks so your friend can connect.
+
+  4. PLAYER 2 (JOIN):
+     - Look under "NEARBY LAN SERVERS (1-CLICK JOIN)" and click JOIN,
+       OR type Player 1's IP:7878 into "JOIN SERVER BY IP ADDRESS"
+       and click JOIN!
+     - Testing solo on ONE PC? Open two copies of ShrineNocturne.exe,
+       HOST on one, and click JOIN with 127.0.0.1:7878 on the other!
+
+  5. START DUEL:
+     - Both players' 4-Vessel Pacts (including each player's custom
+       Slot 4 Vessel!) sync automatically.
+     - Host clicks START COLOSSEUM DUEL [ENTER] to battle!
+
+CONTROLS IN PVP DUEL:
+  - Mouse Click / 1, 2, G : Pick Skills, Switch (Baton Pass), or Guard
+  - SPACE / Left-Click    : Time Strike Clash (attacking) & Parry Clash
+                            (defending! Perfect Parry = 0 dmg + Counter!)
+  - Q / E                 : Orbit Colosseum camera
+  - ESC                   : Return to Lobby
+====================================================================

@@ -1,0 +1,19 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+
+# Release binaries & portable archives (attached to GitHub Releases instead)
+/dist/*.exe
+/dist/*.zip
+
+# Local player save & scratch/debug captures
+/custom_vessel.cfg
+/shots/
+
+# Cloned/temporary modeling tools & agent config
+/tools/sculta/
+/tools/sculta_test/
+/tools/sculta_work/
+/.agents/
+__pycache__/
+*.pyc
