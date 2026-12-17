@@ -1,14 +1,14 @@
-# Shrine Nocturne
+# ASHVEIL
 
-A **PS2-inspired 3D low-poly Persona × Pokémon turn-based clash RPG** built in pure **Rust (`macroquad`)** with seamless single-mesh 3D models sculpted in **Blender 5.3**, a custom **GLSL `NOCTURNE SR 5.0`** supersampling/CAS/HDR bloom pipeline, a **3D Modular Vessel Forge**, and **Local LAN PvP** on an Open Colosseum arena.
+A **PS2-inspired 3D low-poly Persona × Pokémon turn-based clash RPG** built in pure **Rust (`macroquad`)** with seamless single-mesh 3D models sculpted in **Blender 5.3**, a custom **GLSL `SR 5.0`** supersampling/CAS/HDR bloom pipeline, a **3D Modular Vessel Forge**, and **Local LAN PvP** on an Open Colosseum arena.
 
-![Main Menu](docs/screenshots/main_menu.png)
+![ASHVEIL Main Menu](docs/screenshots/main_menu.png)
 
 ## Download & Play (Windows — Zero Dependencies)
 
 Grab the latest standalone build from **[GitHub Releases](https://github.com/pumcikah/rustGame/releases/latest)**:
-- **`ShrineNocturne_Portable.zip`** (`~1.6 MB`) — Unzip and double-click `ShrineNocturne.exe` (or `Play Shrine Nocturne.bat`).
-- **`ShrineNocturne.exe`** (`~3.6 MB`) — Single self-contained executable with all 3D models, PS2 textures, and GLSL shaders embedded inside (statically linked CRT — no Rust, Blender, or Visual C++ Redistributable needed).
+- **[`Ashveil_Portable.zip`](https://github.com/pumcikah/rustGame/releases/download/v1.0.0/Ashveil_Portable.zip)** (`~1.6 MB`) — Unzip and double-click `Ashveil.exe` (or `Play Ashveil.bat`).
+- **[`Ashveil.exe`](https://github.com/pumcikah/rustGame/releases/download/v1.0.0/Ashveil.exe)** (`~3.6 MB`) — Single self-contained executable with all 3D models, PS2 textures, and GLSL shaders embedded inside (statically linked CRT — no Rust, Blender, or Visual C++ Redistributable needed).
 
 ## Features
 
@@ -23,18 +23,18 @@ Grab the latest standalone build from **[GitHub Releases](https://github.com/pum
 ### 4-Vessel Pact & 3D Vessel Forge (Slot 4 Editor)
 - Assemble a **4-Vessel Pact**: 3 roster Vessels (`Pyrokit`, `Voltgeist`, `Aqualynx`, `Solblade`, `Mossfang`, `Umbrax`) plus **Slot 4**, exclusively bound to your **Forged Custom Vessel**.
 - **Real Trade-Off Customization**: Choose from **4 Base Chassis** (`Imp`, `Golem`, `Acolyte`, `Knight`), **Back**, **Tail**, **Crown**, **Weapon**, and **Finish Palette**. Every part modifies `HP / SP / ATK / DEF / SPD`, elemental affinities (`Weak / Resist / Null`), and unlocks matching combat skills.
-- Auto-saves your blueprint and custom designation to `custom_vessel.cfg` right beside the executable.
+- Auto-saves your blueprint and custom designation to `custom_vessel.cfg` right beside `Ashveil.exe`.
 
 ![Vessel Forge](docs/screenshots/vessel_forge.png)
 
 ### Local LAN PvP (Open Colosseum)
 - **Zero-Config LAN Discovery**: Click **`LOCAL PVP // COLOSSEUM DUEL`** → **`HOST LAN SERVER (PORT 7878)`**. Your LAN IP is shown on screen and broadcast automatically on UDP `7879` so friends on the same Wi-Fi/LAN can **1-click Join** (or connect directly by IP).
-- **Same-PC Testing**: Open two instances of `ShrineNocturne.exe`, host on one, and click **Join** (`127.0.0.1:7878`) on the other.
+- **Same-PC Testing**: Open two instances of `Ashveil.exe`, host on one, and click **Join** (`127.0.0.1:7878`) on the other.
 - **Full Custom Vessel Sync**: Both players' 4-Vessel Pacts — including each player's custom-forged Slot 4 Vessel — sync automatically for deterministic 4v4 active-relay duels with interactive Strike & Parry clashes.
 
 ![Open Colosseum PvP](docs/screenshots/pvp_colosseum.png)
 
-### Graphics Pipeline (`NOCTURNE SR 5.0`)
+### Graphics Pipeline (`SR 5.0`)
 - Seamless single-mesh Blender 5.3 PS2 low-poly models (`Skin` + `Subsurf` + smooth vertex normals) with nearest-neighbor Bayer-dithered textures.
 - **1.5× Supersampled RenderTarget (SSAA)** downsampled through **5-Tap Contrast-Adaptive Sharpening (CAS)**, **Dual-Radius 12-Tap Selective HDR Bloom**, **Narkowicz ACES Filmic Tone Mapping**, and **view-dependent Blinn-Phong metallic specular + Fresnel silhouette rim lighting**.
 

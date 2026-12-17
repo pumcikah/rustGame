@@ -1,16 +1,16 @@
 ====================================================================
-  SHRINE NOCTURNE  -  STANDALONE BUILD & LOCAL LAN PVP GUIDE
+  ASHVEIL  -  STANDALONE BUILD & LOCAL LAN PVP GUIDE
 ====================================================================
 
 HOW TO START:
-  Double-click "ShrineNocturne.exe" (or "Play Shrine Nocturne.bat").
-  Everything (all 3D Blender models, textures, shaders, and maps) is
-  bundled inside the single ShrineNocturne.exe file! You can copy or
-  send ShrineNocturne.exe to any Windows PC and run it immediately.
+  Double-click "Ashveil.exe" (or "Play Ashveil.bat").
+  Everything (all 35 Blender 3D models, PS2 textures, GLSL shaders,
+  and arenas) is bundled inside the single Ashveil.exe file! You can
+  copy or send Ashveil.exe to any Windows PC and run it immediately.
 
 HOW TO PLAY LOCAL PVP (OPEN COLOSSEUM):
-  1. Both players launch ShrineNocturne.exe and optionally forge
-     their custom Slot 4 Vessel in VESSEL FORGE first!
+  1. Both players launch Ashveil.exe and optionally forge their
+     custom Slot 4 Vessel in VESSEL FORGE first!
      (Your custom Vessel saves to custom_vessel.cfg next to the exe.)
 
   2. On the Main Menu, both players click:
@@ -28,8 +28,8 @@ HOW TO PLAY LOCAL PVP (OPEN COLOSSEUM):
      - Look under "NEARBY LAN SERVERS (1-CLICK JOIN)" and click JOIN,
        OR type Player 1's IP:7878 into "JOIN SERVER BY IP ADDRESS"
        and click JOIN!
-     - Testing solo on ONE PC? Open two copies of ShrineNocturne.exe,
-       HOST on one, and click JOIN with 127.0.0.1:7878 on the other!
+     - Testing solo on ONE PC? Open two copies of Ashveil.exe, HOST
+       on one, and click JOIN with 127.0.0.1:7878 on the other!
 
   5. START DUEL:
      - Both players' 4-Vessel Pacts (including each player's custom

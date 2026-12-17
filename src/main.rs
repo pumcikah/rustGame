@@ -488,7 +488,7 @@ fn rgba(c: [f32; 4]) -> Color {
 
 fn window_conf() -> Conf {
     Conf {
-        window_title: "Shrine Nocturne - PS2 3D Turn-Based Clash RPG".to_string(),
+        window_title: "ASHVEIL - PS2 3D Vessel Clash RPG".to_string(),
         window_width: 1280,
         window_height: 760,
         window_resizable: true,
@@ -1043,9 +1043,10 @@ fn draw_main_menu_ui(
     let tx = 44.0;
     let ty = 104.0;
     draw_rectangle(tx, ty - 54.0, 6.0, 114.0, C_CRIMSON);
-    fonts.draw("PS2 3D REMASTER  //  NOCTURNE SR 5.0 (SSAA+CAS)", tx + 20.0, ty - 36.0, 14, C_ALLY_GOLD);
-    fonts.draw_display("SHRINE", tx + 18.0, ty + 16.0, 60, C_BONE);
-    fonts.draw_display("NOCTURNE", tx + 18.0, ty + 66.0, 54, C_CRIMSON_HI);
+    fonts.draw("PS2 3D VESSEL CLASH RPG  //  SR 5.0 (SSAA+CAS)", tx + 20.0, ty - 36.0, 14, C_ALLY_GOLD);
+    fonts.draw_display("ASHVEIL", tx + 20.0, ty + 24.0, 68, C_CRIMSON);
+    fonts.draw_display("ASHVEIL", tx + 17.0, ty + 21.0, 68, C_BONE);
+    fonts.draw_display("ECLIPSE PACT", tx + 20.0, ty + 62.0, 30, C_CRIMSON_HI);
 
     // Menu Blades
     let items: [(&str, &str, MenuAction); 6] = [

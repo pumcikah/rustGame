@@ -1,7 +1,11 @@
 [package]
 name = "persona_pokemon_rpg"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
+
+[[bin]]
+name = "ashveil"
+path = "src/main.rs"
 
 [dependencies]
 macroquad = "0.4"
