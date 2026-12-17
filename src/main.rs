@@ -292,19 +292,29 @@ struct FontSet {
 
 impl FontSet {
     fn load() -> Self {
-        let ui = std::fs::read(r"C:\Windows\Fonts\bahnschrift.ttf")
-            .ok()
-            .and_then(|b| load_ttf_font_from_bytes(&b).ok())
-            .or_else(|| {
-                std::fs::read(r"C:\Windows\Fonts\segoeuib.ttf")
-                    .ok()
-                    .and_then(|b| load_ttf_font_from_bytes(&b).ok())
-            });
-        let display = std::fs::read(r"C:\Windows\Fonts\impact.ttf")
-            .ok()
-            .and_then(|b| load_ttf_font_from_bytes(&b).ok())
-            .or_else(|| ui.clone());
-        Self { ui, display }
+        #[cfg(target_arch = "wasm32")]
+        {
+            Self {
+                ui: None,
+                display: None,
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let ui = std::fs::read(r"C:\Windows\Fonts\bahnschrift.ttf")
+                .ok()
+                .and_then(|b| load_ttf_font_from_bytes(&b).ok())
+                .or_else(|| {
+                    std::fs::read(r"C:\Windows\Fonts\segoeuib.ttf")
+                        .ok()
+                        .and_then(|b| load_ttf_font_from_bytes(&b).ok())
+                });
+            let display = std::fs::read(r"C:\Windows\Fonts\impact.ttf")
+                .ok()
+                .and_then(|b| load_ttf_font_from_bytes(&b).ok())
+                .or_else(|| ui.clone());
+            Self { ui, display }
+        }
     }
 
     fn draw(&self, text: &str, x: f32, y: f32, size: u16, color: Color) {
@@ -642,7 +652,13 @@ struct ShotCfg {
 }
 
 fn parse_screenshot_arg() -> Option<ShotCfg> {
-    let args: Vec<String> = std::env::args().collect();
+    #[cfg(target_arch = "wasm32")]
+    {
+        return None;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let args: Vec<String> = std::env::args().collect();
     let mut path = None;
     let mut screen = AppScreen::MainMenu;
     let mut wave = None;
@@ -726,6 +742,7 @@ fn parse_screenshot_arg() -> Option<ShotCfg> {
         demo_custom_earth,
         demo_pvp_colosseum,
     })
+    }
 }
 
 fn start_new_battle(squad: &SquadConfig) -> (BattleState, UiState) {
@@ -1862,7 +1879,7 @@ fn draw_fusion_altar_ui(
     let alive_premades = PREMADE_COUNT - squad.fusion.sacrificed.len();
     fonts.draw(
         &format!(
-            "PREMADE VESSELS ({}/{} ALIVE  •  {} FUSED)",
+            "PREMADE VESSELS ({}/{} ALIVE  |  {} FUSED)",
             alive_premades,
             PREMADE_COUNT,
             squad.fusion.unlocked_fusions.len()
@@ -1913,7 +1930,7 @@ fn draw_fusion_altar_ui(
             if sac { Color::new(0.45, 0.44, 0.46, 0.8) } else { C_BONE },
         );
         fonts.draw(
-            &format!("{}  •  {}", nat.short_label(), f.role),
+            &format!("{}  |  {}", nat.short_label(), f.role),
             lx + slide + 14.0,
             y + 42.0,
             12,
@@ -1965,7 +1982,7 @@ fn draw_fusion_altar_ui(
     draw_rectangle(lx, unl_y, 4.0, 72.0, C_ALLY_GOLD);
     fonts.draw("AWAKENED NATURE COMBOS:", lx + 14.0, unl_y + 18.0, 11, C_ALLY_GOLD);
     if squad.fusion.unlocked_fusions.is_empty() {
-        fonts.draw("None forged yet — combine 2 natures!", lx + 14.0, unl_y + 39.0, 12, C_MUTED);
+        fonts.draw("None forged yet - combine 2 natures!", lx + 14.0, unl_y + 39.0, 12, C_MUTED);
         fonts.draw("Ex: Craghorn (ERTH) + Pyrokit (FIRE) = LAVA", lx + 14.0, unl_y + 57.0, 11, C_BONE);
     } else {
         let names: Vec<String> = squad
@@ -1974,7 +1991,7 @@ fn draw_fusion_altar_ui(
             .iter()
             .filter_map(|&idx| squad.roster.get(idx).map(|u| u.name.to_uppercase()))
             .collect();
-        fonts.draw(&names.join(" • "), lx + 14.0, unl_y + 40.0, 13, C_BONE);
+        fonts.draw(&names.join(" / "), lx + 14.0, unl_y + 40.0, 13, C_BONE);
         fonts.draw(
             "Equipped automatically in Vessel Coordination & PvP!",
             lx + 14.0,
@@ -4157,7 +4174,7 @@ fn draw_switch_vessel_popup(
             SkillTarget::AllAllies => "ALL ALLIES",
         };
         fonts.draw(
-            &format!("{}  •  {}", skill.element.short_label(), target_lbl),
+            &format!("{}  |  {}", skill.element.short_label(), target_lbl),
             px + 25.0,
             ry + 31.0,
             11,
@@ -4611,7 +4628,7 @@ fn draw_pvp_lobby_ui(
                     pvp.sent_hello = false;
                     pvp.opp_name = None;
                     pvp.opp_custom = None;
-                    pvp.status_msg = format!("Hosting on {} — Waiting for challenger...", disp);
+                    pvp.status_msg = format!("Hosting on {} - Waiting for challenger...", disp);
                     pvp.status_is_err = false;
                 }
                 Err(e) => {

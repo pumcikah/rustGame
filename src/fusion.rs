@@ -237,19 +237,34 @@ impl RosterFusionState {
         s
     }
 
-    pub fn load_from_disk(path: impl AsRef<Path>) -> Self {
-        match std::fs::read_to_string(path) {
-            Ok(text) => Self::deserialize(&text),
-            Err(_) => Self::default(),
+    pub fn load_from_disk(_path: impl AsRef<Path>) -> Self {
+        #[cfg(target_arch = "wasm32")]
+        {
+            Self::default()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            match std::fs::read_to_string(_path) {
+                Ok(text) => Self::deserialize(&text),
+                Err(_) => Self::default(),
+            }
         }
     }
 
-    pub fn save_to_disk(&self, path: impl AsRef<Path>) -> std::io::Result<()> {
-        std::fs::write(path, self.serialize())
+    pub fn save_to_disk(&self, _path: impl AsRef<Path>) -> std::io::Result<()> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            Ok(())
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            std::fs::write(_path, self.serialize())
+        }
     }
 }
 
 pub fn fusion_save_path() -> PathBuf {
+    #[cfg(not(target_arch = "wasm32"))]
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             return dir.join("roster_fusion.cfg");

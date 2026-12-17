@@ -1,14 +1,19 @@
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::{ErrorKind, Read, Write};
+#[cfg(not(target_arch = "wasm32"))]
 use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::{Duration, Instant};
 
 use crate::battle::ClashGrade;
 use crate::custom_vessel::VesselBlueprint;
 
 pub const DEFAULT_PVP_PORT: u16 = 7878;
+#[cfg(not(target_arch = "wasm32"))]
 pub const LAN_DISCOVERY_PORT: u16 = 7879;
 
 /// Detects the machine's primary LAN IPv4 address without sending any network packets.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn detect_local_ipv4() -> String {
     if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
         if sock.connect("8.8.8.8:80").is_ok() {
@@ -21,6 +26,11 @@ pub fn detect_local_ipv4() -> String {
         }
     }
     "127.0.0.1".to_string()
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn detect_local_ipv4() -> String {
+    "Web Build (Desktop Req.)".to_string()
 }
 
 fn sanitize_field(s: &str) -> String {
@@ -123,7 +133,7 @@ impl PvpMsg {
                 let mut slots = [0usize, 1, 2];
                 for (i, s) in parts[2].split(',').take(3).enumerate() {
                     if let Ok(v) = s.trim().parse::<usize>() {
-                        slots[i] = v.min(5);
+                        slots[i] = v.min(16);
                     }
                 }
                 let unpacked = parts[3..].join("|").replace(';', "\n");
@@ -167,6 +177,7 @@ pub enum NetEvent {
     Disconnected(String),
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 enum NetRole {
     Host {
         listener: TcpListener,
@@ -181,12 +192,14 @@ enum NetRole {
     },
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub struct PvpSession {
     role: NetRole,
     read_buf: String,
     peer_addr: Option<String>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl PvpSession {
     pub fn host(port: u16) -> Result<Self, String> {
         let listener = TcpListener::bind(("0.0.0.0", port))
@@ -372,6 +385,7 @@ impl PvpSession {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone)]
 pub struct DiscoveredServer {
     pub host_name: String,
@@ -380,11 +394,13 @@ pub struct DiscoveredServer {
     pub last_seen: Instant,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub struct LanBrowser {
     sock: Option<UdpSocket>,
     pub servers: Vec<DiscoveredServer>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl LanBrowser {
     pub fn new() -> Self {
         let sock = UdpSocket::bind(("0.0.0.0", LAN_DISCOVERY_PORT)).ok();
@@ -436,6 +452,64 @@ impl LanBrowser {
         self.servers
             .retain(|s| now.duration_since(s.last_seen) < Duration::from_secs(4));
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub struct PvpSession;
+
+#[cfg(target_arch = "wasm32")]
+impl PvpSession {
+    pub fn host(_port: u16) -> Result<Self, String> {
+        Err("LAN TCP/UDP PvP requires the Windows Desktop build (Ashveil.exe).".to_string())
+    }
+
+    pub fn connect(_addr_input: &str) -> Result<Self, String> {
+        Err("LAN TCP/UDP PvP requires the Windows Desktop build (Ashveil.exe).".to_string())
+    }
+
+    pub fn is_host(&self) -> bool {
+        false
+    }
+
+    pub fn is_connected(&self) -> bool {
+        false
+    }
+
+    pub fn host_display_addr(&self) -> Option<String> {
+        None
+    }
+
+    pub fn send(&mut self, _msg: &PvpMsg) -> Result<(), String> {
+        Err("LAN PvP unavailable in browser.".to_string())
+    }
+
+    pub fn poll(&mut self, _dt: f32, _host_label: &str, _vessel_label: &str) -> Vec<NetEvent> {
+        Vec::new()
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[derive(Debug, Clone)]
+pub struct DiscoveredServer {
+    pub host_name: String,
+    pub vessel_name: String,
+    pub addr: String,
+}
+
+#[cfg(target_arch = "wasm32")]
+pub struct LanBrowser {
+    pub servers: Vec<DiscoveredServer>,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl LanBrowser {
+    pub fn new() -> Self {
+        Self {
+            servers: Vec::new(),
+        }
+    }
+
+    pub fn poll(&mut self) {}
 }
 
 #[cfg(test)]

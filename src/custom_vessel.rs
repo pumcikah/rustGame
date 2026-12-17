@@ -9,6 +9,11 @@ pub const CUSTOM_VESSEL_SAVE_FILE: &str = "custom_vessel.cfg";
 
 /// Resolves `custom_vessel.cfg` right beside the executable for true portable USB/ZIP usage!
 pub fn custom_vessel_save_path() -> PathBuf {
+    #[cfg(target_arch = "wasm32")]
+    {
+        return PathBuf::from(CUSTOM_VESSEL_SAVE_FILE);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|dir| dir.join(CUSTOM_VESSEL_SAVE_FILE)))
@@ -965,14 +970,28 @@ impl VesselBlueprint {
         bp
     }
 
-    pub fn save_to_disk(&self, path: impl AsRef<Path>) -> std::io::Result<()> {
-        std::fs::write(path, self.serialize())
+    pub fn save_to_disk(&self, _path: impl AsRef<Path>) -> std::io::Result<()> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            Ok(())
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            std::fs::write(_path, self.serialize())
+        }
     }
 
-    pub fn load_from_disk(path: impl AsRef<Path>) -> Self {
-        match std::fs::read_to_string(path) {
-            Ok(text) => Self::deserialize(&text),
-            Err(_) => Self::default(),
+    pub fn load_from_disk(_path: impl AsRef<Path>) -> Self {
+        #[cfg(target_arch = "wasm32")]
+        {
+            Self::default()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            match std::fs::read_to_string(_path) {
+                Ok(text) => Self::deserialize(&text),
+                Err(_) => Self::default(),
+            }
         }
     }
 }

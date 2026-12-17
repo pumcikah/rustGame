@@ -29,6 +29,9 @@ impl ParryKey {
     }
 
     pub fn seed_rng() -> u64 {
+        #[cfg(target_arch = "wasm32")]
+        let nanos = (macroquad::miniquad::date::now() * 1_000_000.0) as u64;
+        #[cfg(not(target_arch = "wasm32"))]
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)

@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ASHVEIL — PS2 3D Vessel Clash RPG</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0a0b0e;
+      color: #edeae4;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    }
+    #glcanvas {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: block;
+      outline: none;
+      background: #0a0b0e;
+    }
+    #loader {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      background: radial-gradient(circle at 50% 42%, #171922 0%, #090a0d 72%);
+      z-index: 10;
+      transition: opacity 0.35s ease;
+    }
+    #loader.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .title {
+      font-size: 48px;
+      font-weight: 900;
+      letter-spacing: 0.14em;
+      color: #edeae4;
+      border-left: 6px solid #dc2638;
+      padding-left: 16px;
+    }
+    .sub {
+      font-size: 13px;
+      letter-spacing: 0.18em;
+      color: #ecbe41;
+      text-transform: uppercase;
+    }
+    .bar-wrap {
+      width: 280px;
+      height: 4px;
+      background: #1c1f28;
+      overflow: hidden;
+      margin-top: 8px;
+    }
+    .bar {
+      width: 45%;
+      height: 100%;
+      background: #dc2638;
+      animation: slide 1.1s ease-in-out infinite alternate;
+    }
+    @keyframes slide {
+      from { transform: translateX(0%); }
+      to { transform: translateX(125%); }
+    }
+    .hint {
+      font-size: 12px;
+      color: #8b8f9c;
+      margin-top: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div id="loader">
+    <div class="title">ASHVEIL</div>
+    <div class="sub">Loading WebGL Engine &amp; 46 PS2 3D Vessels...</div>
+    <div class="bar-wrap"><div class="bar"></div></div>
+    <div class="hint">Click the game window once loaded to enable keyboard controls (SPACE, E/V/A/Q, 1/2/3, G, X, F)</div>
+  </div>
+  <canvas id="glcanvas" tabindex="1"></canvas>
+
+  <script src="mq_js_bundle.js"></script>
+  <script>
+    (function () {
+      const glCanvas = document.getElementById("glcanvas");
+      const loader = document.getElementById("loader");
+
+      // Prevent browser scrolling on Space / Arrow keys during combat clashes
+      window.addEventListener("keydown", function (e) {
+        if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Tab"].includes(e.code)) {
+          e.preventDefault();
+        }
+      }, { passive: false });
+
+      glCanvas.addEventListener("mousedown", () => glCanvas.focus());
+
+      // Boot ASHVEIL WebAssembly module
+      load("ashveil.wasm");
+
+      // Fade out loading screen once WASM starts rendering frames
+      const hideLoader = () => {
+        loader.classList.add("hidden");
+        setTimeout(() => loader.remove(), 400);
+        glCanvas.focus();
+      };
+      setTimeout(hideLoader, 900);
+    })();
+  </script>
+</body>
+</html>
