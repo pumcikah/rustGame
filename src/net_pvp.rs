@@ -28,9 +28,19 @@ pub fn detect_local_ipv4() -> String {
     "127.0.0.1".to_string()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub fn cloud_relay_status() -> u8 {
+    1
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn cloud_relay_status() -> u8 {
+    unsafe { ashveil_net_status() as u8 }
+}
+
 #[cfg(target_arch = "wasm32")]
 pub fn detect_local_ipv4() -> String {
-    "Web Build (Desktop Req.)".to_string()
+    "Cloud Relay".to_string()
 }
 
 fn sanitize_field(s: &str) -> String {
@@ -201,6 +211,10 @@ pub struct PvpSession {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl PvpSession {
+    pub fn host_room(_host_name: &str, _vessel_name: &str) -> Result<Self, String> {
+        Self::host(DEFAULT_PVP_PORT)
+    }
+
     pub fn host(port: u16) -> Result<Self, String> {
         let listener = TcpListener::bind(("0.0.0.0", port))
             .map_err(|e| format!("Failed to host on port {}: {}", port, e))?;
@@ -455,36 +469,161 @@ impl LanBrowser {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub struct PvpSession;
+#[link(wasm_import_module = "env")]
+unsafe extern "C" {
+    fn ashveil_net_init();
+    fn ashveil_net_status() -> i32;
+    fn ashveil_net_host(
+        code_ptr: *const u8,
+        code_len: usize,
+        host_ptr: *const u8,
+        host_len: usize,
+        ves_ptr: *const u8,
+        ves_len: usize,
+    ) -> i32;
+    fn ashveil_net_update_beacon(
+        host_ptr: *const u8,
+        host_len: usize,
+        ves_ptr: *const u8,
+        ves_len: usize,
+    );
+    fn ashveil_net_join(
+        code_ptr: *const u8,
+        code_len: usize,
+        guest_ptr: *const u8,
+        guest_len: usize,
+    ) -> i32;
+    fn ashveil_net_send(msg_ptr: *const u8, msg_len: usize) -> i32;
+    fn ashveil_net_leave();
+    fn ashveil_net_poll_event(buf_ptr: *mut u8, buf_cap: usize) -> i32;
+    fn ashveil_net_get_rooms(buf_ptr: *mut u8, buf_cap: usize) -> i32;
+}
+
+#[cfg(target_arch = "wasm32")]
+pub struct PvpSession {
+    is_host_role: bool,
+    connected: bool,
+    room_code: String,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Drop for PvpSession {
+    fn drop(&mut self) {
+        unsafe {
+            ashveil_net_leave();
+        }
+    }
+}
 
 #[cfg(target_arch = "wasm32")]
 impl PvpSession {
-    pub fn host(_port: u16) -> Result<Self, String> {
-        Err("LAN TCP/UDP PvP requires the Windows Desktop build (Ashveil.exe).".to_string())
+    pub fn host_room(host_name: &str, vessel_name: &str) -> Result<Self, String> {
+        let seed = ((macroquad::miniquad::date::now() * 1000.0) as u64)
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        let num = 1000 + ((seed >> 16) % 9000);
+        let code = format!("ASH-{}", num);
+        let h = sanitize_field(host_name);
+        let v = sanitize_field(vessel_name);
+        let ok = unsafe {
+            ashveil_net_host(
+                code.as_ptr(),
+                code.len(),
+                h.as_ptr(),
+                h.len(),
+                v.as_ptr(),
+                v.len(),
+            )
+        };
+        if ok == 1 {
+            Ok(Self {
+                is_host_role: true,
+                connected: false,
+                room_code: code,
+            })
+        } else {
+            Err("Connecting to Cloud Relay... try again in 2 seconds.".to_string())
+        }
     }
 
-    pub fn connect(_addr_input: &str) -> Result<Self, String> {
-        Err("LAN TCP/UDP PvP requires the Windows Desktop build (Ashveil.exe).".to_string())
+    #[allow(dead_code)]
+    pub fn host(_port: u16) -> Result<Self, String> {
+        Self::host_room("Duelist", "Kurogane")
+    }
+
+    pub fn connect(addr_input: &str) -> Result<Self, String> {
+        let code = addr_input.trim().to_ascii_uppercase();
+        if code.is_empty() {
+            return Err("Enter a Room Code (e.g. ASH-4821) or click a room below.".to_string());
+        }
+        let guest = "Challenger";
+        let ok = unsafe {
+            ashveil_net_join(code.as_ptr(), code.len(), guest.as_ptr(), guest.len())
+        };
+        if ok == 1 {
+            Ok(Self {
+                is_host_role: false,
+                connected: false,
+                room_code: code,
+            })
+        } else {
+            Err("Connecting to Cloud Relay... try again in 2 seconds.".to_string())
+        }
     }
 
     pub fn is_host(&self) -> bool {
-        false
+        self.is_host_role
     }
 
     pub fn is_connected(&self) -> bool {
-        false
+        self.connected
     }
 
     pub fn host_display_addr(&self) -> Option<String> {
-        None
+        Some(self.room_code.clone())
     }
 
-    pub fn send(&mut self, _msg: &PvpMsg) -> Result<(), String> {
-        Err("LAN PvP unavailable in browser.".to_string())
+    pub fn send(&mut self, msg: &PvpMsg) -> Result<(), String> {
+        let encoded = msg.encode();
+        let ok = unsafe { ashveil_net_send(encoded.as_ptr(), encoded.len()) };
+        if ok == 1 {
+            Ok(())
+        } else {
+            Err("Cloud relay offline — reconnecting...".to_string())
+        }
     }
 
-    pub fn poll(&mut self, _dt: f32, _host_label: &str, _vessel_label: &str) -> Vec<NetEvent> {
-        Vec::new()
+    pub fn poll(&mut self, _dt: f32, host_label: &str, vessel_label: &str) -> Vec<NetEvent> {
+        if self.is_host_role && !self.connected {
+            let h = sanitize_field(host_label);
+            let v = sanitize_field(vessel_label);
+            unsafe {
+                ashveil_net_update_beacon(h.as_ptr(), h.len(), v.as_ptr(), v.len());
+            }
+        }
+        let mut out = Vec::new();
+        let mut buf = [0u8; 4096];
+        loop {
+            let n = unsafe { ashveil_net_poll_event(buf.as_mut_ptr(), buf.len()) };
+            if n <= 0 {
+                break;
+            }
+            let Ok(text) = std::str::from_utf8(&buf[..n as usize]) else {
+                continue;
+            };
+            if let Some(peer) = text.strip_prefix("CONNECTED|") {
+                self.connected = true;
+                out.push(NetEvent::PeerConnected(peer.to_string()));
+            } else if let Some(payload) = text.strip_prefix("MSG|") {
+                if let Some(msg) = PvpMsg::decode(payload) {
+                    out.push(NetEvent::Message(msg));
+                }
+            } else if let Some(reason) = text.strip_prefix("DISCONNECTED|") {
+                self.connected = false;
+                out.push(NetEvent::Disconnected(reason.to_string()));
+            }
+        }
+        out
     }
 }
 
@@ -504,12 +643,34 @@ pub struct LanBrowser {
 #[cfg(target_arch = "wasm32")]
 impl LanBrowser {
     pub fn new() -> Self {
+        unsafe {
+            ashveil_net_init();
+        }
         Self {
             servers: Vec::new(),
         }
     }
 
-    pub fn poll(&mut self) {}
+    pub fn poll(&mut self) {
+        let mut buf = [0u8; 4096];
+        let n = unsafe { ashveil_net_get_rooms(buf.as_mut_ptr(), buf.len()) };
+        self.servers.clear();
+        if n <= 0 {
+            return;
+        }
+        if let Ok(text) = std::str::from_utf8(&buf[..n as usize]) {
+            for line in text.lines() {
+                let parts: Vec<&str> = line.split('|').collect();
+                if parts.len() >= 3 {
+                    self.servers.push(DiscoveredServer {
+                        host_name: parts[0].to_string(),
+                        vessel_name: parts[1].to_string(),
+                        addr: parts[2].to_string(),
+                    });
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

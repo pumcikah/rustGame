@@ -183,6 +183,7 @@ impl RosterFusionState {
         self.unlocked_fusions.clear();
     }
 
+    #[allow(dead_code)]
     pub fn serialize(&self) -> String {
         let sac = self
             .sacrificed
@@ -199,6 +200,7 @@ impl RosterFusionState {
         format!("sacrificed={}\nunlocked={}\n", sac, unl)
     }
 
+    #[allow(dead_code)]
     pub fn deserialize(text: &str) -> Self {
         let mut s = Self::default();
         for line in text.lines() {

@@ -19,7 +19,10 @@ use fusion::{
     PREMADE_COUNT, RosterFusionState, fusion_save_path, is_fused_idx, premade_nature, preview_fusion,
 };
 use macroquad::prelude::*;
-use net_pvp::{DEFAULT_PVP_PORT, LanBrowser, NetEvent, PvpMsg, PvpSession, detect_local_ipv4};
+use net_pvp::{
+    DEFAULT_PVP_PORT, LanBrowser, NetEvent, PvpMsg, PvpSession, cloud_relay_status,
+    detect_local_ipv4,
+};
 use obj_loader::LightingParams;
 use postfx::PostFxPipeline;
 use pvp_battle::{PvpBattleState, PvpEvent, PvpPhase, PvpSide};
@@ -134,14 +137,22 @@ impl PvpLobbyState {
     fn new() -> Self {
         Self {
             callsign: "Duelist".to_string(),
-            join_ip: format!("127.0.0.1:{}", DEFAULT_PVP_PORT),
+            join_ip: if cfg!(target_arch = "wasm32") {
+                String::new()
+            } else {
+                format!("127.0.0.1:{}", DEFAULT_PVP_PORT)
+            },
             focus: LobbyFocus::None,
             session: None,
             browser: LanBrowser::new(),
             opp_name: None,
             opp_slots: [1, 2, 4],
             opp_custom: None,
-            status_msg: "Host a LAN room or join a friend's IP below.".to_string(),
+            status_msg: if cfg!(target_arch = "wasm32") {
+                "Create a Cloud Room or 1-click Join from the Live Room Browser!".to_string()
+            } else {
+                "Host a LAN room or join a friend's IP below.".to_string()
+            },
             status_is_err: false,
             sent_hello: false,
             my_rematch: false,
@@ -1348,7 +1359,19 @@ fn draw_main_menu_ui(
         ("PLAY  //  VESSEL COORDINATION", "Assemble your 4-Vessel pact (9+ Vessels & Fusions)", MenuAction::TeamCoord),
         ("PACT FUSION ALTAR  //  NATURE COMBOS", "Sacrifice 2 Vessels forever to forge Lava, Blizzard, Plasma & more", MenuAction::FusionAltar),
         ("VESSEL FORGE  //  SLOT 4 EDITOR", "Craft your custom Vessel with wings, tails & weapons", MenuAction::VesselForge),
-        ("LOCAL PVP  //  COLOSSEUM DUEL", "Host or join a LAN server on the Open Colosseum", MenuAction::LocalPvp),
+        (
+            if cfg!(target_arch = "wasm32") {
+                "ONLINE PVP  //  CLOUD COLOSSEUM"
+            } else {
+                "LOCAL PVP  //  COLOSSEUM DUEL"
+            },
+            if cfg!(target_arch = "wasm32") {
+                "Create rooms & browse live duels globally on the Open Colosseum"
+            } else {
+                "Host or join a LAN server on the Open Colosseum"
+            },
+            MenuAction::LocalPvp,
+        ),
         ("QUICK BATTLE  //  SHRINE GAUNTLET", "4 escalating encounters with your current pact", MenuAction::QuickPlay),
         ("BOSS RUSH  //  HIGH SANCTUARY", "3 high-stakes boss fights back to back", MenuAction::BossRush),
         ("QUIT", "Exit to desktop", MenuAction::Quit),
@@ -4514,8 +4537,18 @@ fn draw_pvp_lobby_ui(
                     }
                 }
                 LobbyFocus::JoinIp => {
-                    if (ch.is_ascii_digit() || ch == '.' || ch == ':') && pvp.join_ip.len() < 22 {
-                        pvp.join_ip.push(ch);
+                    let allowed = if cfg!(target_arch = "wasm32") {
+                        ch.is_ascii_alphanumeric() || ch == '-'
+                    } else {
+                        ch.is_ascii_digit() || ch == '.' || ch == ':'
+                    };
+                    if allowed && pvp.join_ip.len() < 22 {
+                        let c = if cfg!(target_arch = "wasm32") {
+                            ch.to_ascii_uppercase()
+                        } else {
+                            ch
+                        };
+                        pvp.join_ip.push(c);
                     }
                 }
                 LobbyFocus::None => {}
@@ -4540,30 +4573,57 @@ fn draw_pvp_lobby_ui(
         }
     }
 
+    let is_web = cfg!(target_arch = "wasm32");
+
     // Top Header Bar
-    let hw = 492.0;
+    let hw = 516.0;
     let hx = w * 0.5 - hw * 0.5;
     draw_blade(hx, 14.0, hw, 42.0, 14.0, C_INK_DARK);
     draw_rectangle(hx, 14.0, 4.0, 42.0, C_CRIMSON);
-    fonts.draw_display("LOCAL PVP COLOSSEUM", hx + 18.0, 43.0, 25, C_BONE);
-    fonts.draw("LAN HOST & JOIN  |  4v4 RELAY", hx + 276.0, 39.0, 13, C_ALLY_GOLD);
+    fonts.draw_display(
+        if is_web { "ONLINE PVP COLOSSEUM" } else { "LOCAL PVP COLOSSEUM" },
+        hx + 18.0,
+        43.0,
+        25,
+        C_BONE,
+    );
+    fonts.draw(
+        if is_web { "CLOUD ROOMS  |  4v4 RELAY" } else { "LAN HOST & JOIN  |  4v4 RELAY" },
+        hx + 286.0,
+        39.0,
+        13,
+        C_ALLY_GOLD,
+    );
 
     // Top-Left Back Button
     let bk_hov = mx >= 24.0 && mx <= 134.0 && my >= 16.0 && my <= 48.0;
     draw_blade(24.0, 16.0, 110.0, 32.0, 10.0, if bk_hov { C_INK_HOVER } else { C_INK_DARK });
     fonts.draw("ESC  MENU", 36.0, 37.0, 15, C_BONE);
     if pvp.focus == LobbyFocus::None && ((bk_hov && clicked) || is_key_pressed(KeyCode::Escape)) {
-        pvp.disconnect("Ready to host or join a LAN duel.", false);
+        pvp.disconnect(
+            if is_web { "Ready to create or join a cloud room." } else { "Ready to host or join a LAN duel." },
+            false,
+        );
         return Some(AppScreen::MainMenu);
     }
 
-    // Top-Right Local LAN IP Badge
-    let local_ip = detect_local_ipv4();
-    let ip_badge = format!("YOUR LAN IP: {}:{}", local_ip, DEFAULT_PVP_PORT);
+    // Top-Right Status Badge (Cloud Relay Status on Web, Local LAN IP on Desktop)
     let ibw = 270.0;
     let ibx = w - 24.0 - ibw;
     draw_right_plaque(ibx, 16.0, ibw, 32.0, 10.0, C_INK_DARK);
-    fonts.draw(&ip_badge, ibx + 22.0, 37.0, 13, C_ALLY_GOLD);
+    if is_web {
+        let (lbl, col) = match cloud_relay_status() {
+            1 => ("CLOUD RELAY: ONLINE", C_HP_OK),
+            2 => ("CLOUD RELAY: RECONNECTING...", C_CRIMSON_HI),
+            _ => ("CLOUD RELAY: CONNECTING...", C_ALLY_GOLD),
+        };
+        draw_rectangle(w - 28.0, 16.0, 4.0, 32.0, col);
+        fonts.draw(lbl, ibx + 26.0, 37.0, 13, col);
+    } else {
+        let local_ip = detect_local_ipv4();
+        let ip_badge = format!("YOUR LAN IP: {}:{}", local_ip, DEFAULT_PVP_PORT);
+        fonts.draw(&ip_badge, ibx + 22.0, 37.0, 13, C_ALLY_GOLD);
+    }
 
     // =========================================================================
     // LEFT PANEL: Callsign + Create Local Server + Join by IP + LAN Discovery!
@@ -4603,8 +4663,14 @@ fn draw_pvp_lobby_ui(
     let mut cur_y = cs_y + 52.0;
 
     if !is_hosting_or_joined {
-        // CREATE SERVER CTA
-        fonts.draw("1. CREATE LOCAL SERVER", lx + 18.0, cur_y, 12, C_ALLY_GOLD);
+        // CREATE SERVER / CLOUD ROOM CTA
+        fonts.draw(
+            if is_web { "1. CREATE CLOUD ROOM" } else { "1. CREATE LOCAL SERVER" },
+            lx + 18.0,
+            cur_y,
+            12,
+            C_ALLY_GOLD,
+        );
         cur_y += 8.0;
         let hb_w = lw - 44.0;
         let hb_h = 46.0;
@@ -4618,17 +4684,27 @@ fn draw_pvp_lobby_ui(
             if hb_hov { C_CRIMSON_HI } else { C_CRIMSON },
         );
         draw_blade_outline(cs_x, cur_y, hb_w, hb_h, 12.0, 1.4, C_ALLY_GOLD);
-        fonts.draw_display("HOST LAN SERVER  (PORT 7878)", cs_x + 16.0, cur_y + 31.0, 20, C_BONE);
+        fonts.draw_display(
+            if is_web { "CREATE PUBLIC ROOM" } else { "HOST LAN SERVER  (PORT 7878)" },
+            cs_x + 16.0,
+            cur_y + 31.0,
+            20,
+            C_BONE,
+        );
         if hb_hov && clicked {
             pvp.focus = LobbyFocus::None;
-            match PvpSession::host(DEFAULT_PVP_PORT) {
+            match PvpSession::host_room(&pvp.callsign, &squad.custom_vessel.name) {
                 Ok(sess) => {
                     let disp = sess.host_display_addr().unwrap_or_else(|| "127.0.0.1:7878".into());
                     pvp.session = Some(sess);
                     pvp.sent_hello = false;
                     pvp.opp_name = None;
                     pvp.opp_custom = None;
-                    pvp.status_msg = format!("Hosting on {} - Waiting for challenger...", disp);
+                    pvp.status_msg = if is_web {
+                        format!("Room {} is LIVE in Room Browser!", disp)
+                    } else {
+                        format!("Hosting on {} - Waiting for challenger...", disp)
+                    };
                     pvp.status_is_err = false;
                 }
                 Err(e) => {
@@ -4641,8 +4717,14 @@ fn draw_pvp_lobby_ui(
         cur_y += 66.0;
         draw_line(cs_x, cur_y - 10.0, cs_x + hb_w, cur_y - 10.0, 1.0, C_HAIRLINE);
 
-        // JOIN SERVER BY IP
-        fonts.draw("2. JOIN SERVER BY IP ADDRESS", lx + 18.0, cur_y + 4.0, 12, C_ALLY_GOLD);
+        // JOIN BY ROOM CODE (Web) OR IP ADDRESS (Desktop)
+        fonts.draw(
+            if is_web { "2. JOIN BY ROOM CODE" } else { "2. JOIN SERVER BY IP ADDRESS" },
+            lx + 18.0,
+            cur_y + 4.0,
+            12,
+            C_ALLY_GOLD,
+        );
         cur_y += 14.0;
         let ip_w = hb_w - 110.0;
         let ip_h = 36.0;
@@ -4658,7 +4740,11 @@ fn draw_pvp_lobby_ui(
             if ip_active { C_ALLY_GOLD } else if ip_hov { C_BONE } else { C_HAIRLINE },
         );
         let icur = if ip_active && ((t * 3.0) as i32 % 2 == 0) { "_" } else { "" };
-        fonts.draw(&format!("{}{}", pvp.join_ip, icur), cs_x + 10.0, cur_y + 24.0, 16, C_BONE);
+        if is_web && pvp.join_ip.is_empty() && !ip_active {
+            fonts.draw("e.g. ASH-4821", cs_x + 10.0, cur_y + 24.0, 15, C_MUTED);
+        } else {
+            fonts.draw(&format!("{}{}", pvp.join_ip, icur), cs_x + 10.0, cur_y + 24.0, 16, C_BONE);
+        }
         if ip_hov && clicked {
             pvp.focus = LobbyFocus::JoinIp;
         }
@@ -4678,7 +4764,11 @@ fn draw_pvp_lobby_ui(
                     pvp.sent_hello = false;
                     pvp.opp_name = None;
                     pvp.opp_custom = None;
-                    pvp.status_msg = format!("Connected to {}! Sending pact...", addr);
+                    pvp.status_msg = if is_web {
+                        format!("Joining room {}... handshaking with Host!", addr.to_ascii_uppercase())
+                    } else {
+                        format!("Connected to {}! Sending pact...", addr)
+                    };
                     pvp.status_is_err = false;
                 }
                 Err(e) => {
@@ -4688,14 +4778,35 @@ fn draw_pvp_lobby_ui(
             }
         }
 
-        // AUTO-DISCOVERED LAN SERVERS LIST
+        // LIVE ROOM BROWSER (Web Cloud) / NEARBY LAN SERVERS (Desktop)
         cur_y += 58.0;
-        fonts.draw("NEARBY LAN SERVERS (1-CLICK JOIN)", lx + 18.0, cur_y, 12, C_MUTED);
+        fonts.draw(
+            if is_web {
+                "LIVE ROOM BROWSER (1-CLICK JOIN)"
+            } else {
+                "NEARBY LAN SERVERS (1-CLICK JOIN)"
+            },
+            lx + 18.0,
+            cur_y,
+            12,
+            if is_web { C_ALLY_GOLD } else { C_MUTED },
+        );
         cur_y += 12.0;
         if pvp.browser.servers.is_empty() {
-            draw_rectangle(cs_x, cur_y, hb_w, 56.0, C_INK_CARD);
-            fonts.draw("Scanning local Wi-Fi / LAN (UDP 7879)...", cs_x + 12.0, cur_y + 24.0, 13, C_MUTED);
-            fonts.draw("Have a friend click HOST, or enter their IP above.", cs_x + 12.0, cur_y + 43.0, 12, C_MUTED);
+            draw_rectangle(cs_x, cur_y, hb_w, 60.0, C_INK_CARD);
+            if is_web {
+                fonts.draw("No open rooms right now.", cs_x + 12.0, cur_y + 24.0, 13, C_BONE);
+                fonts.draw(
+                    "Click CREATE PUBLIC ROOM above - it appears here live!",
+                    cs_x + 12.0,
+                    cur_y + 44.0,
+                    11,
+                    C_MUTED,
+                );
+            } else {
+                fonts.draw("Scanning local Wi-Fi / LAN (UDP 7879)...", cs_x + 12.0, cur_y + 24.0, 13, C_MUTED);
+                fonts.draw("Have a friend click HOST, or enter their IP above.", cs_x + 12.0, cur_y + 43.0, 12, C_MUTED);
+            }
         } else {
             let mut join_target: Option<String> = None;
             for srv in pvp.browser.servers.iter().take(4) {
@@ -4704,7 +4815,7 @@ fn draw_pvp_lobby_ui(
                 draw_blade(cs_x, cur_y, hb_w, sh, 10.0, if shov { C_INK_HOVER } else { C_INK_CARD });
                 draw_rectangle(cs_x, cur_y, 4.0, sh, C_HP_OK);
                 fonts.draw(
-                    &format!("{}'s COLOSSEUM", srv.host_name.to_uppercase()),
+                    &format!("{}'s ROOM", srv.host_name.to_uppercase()),
                     cs_x + 14.0,
                     cur_y + 22.0,
                     15,
@@ -4729,7 +4840,7 @@ fn draw_pvp_lobby_ui(
                     Ok(sess) => {
                         pvp.session = Some(sess);
                         pvp.sent_hello = false;
-                        pvp.status_msg = format!("Connected to {}!", addr);
+                        pvp.status_msg = format!("Joining {}...", addr);
                         pvp.status_is_err = false;
                     }
                     Err(e) => {
@@ -4740,7 +4851,7 @@ fn draw_pvp_lobby_ui(
             }
         }
     } else {
-        // ACTIVE SERVER / CONNECTED SESSION PANEL
+        // ACTIVE SERVER / CLOUD ROOM SESSION PANEL
         let is_host = pvp.session.as_ref().is_some_and(|s| s.is_host());
         let addr_disp = pvp
             .session
@@ -4751,7 +4862,13 @@ fn draw_pvp_lobby_ui(
         draw_rectangle(cs_x, cur_y, hb_w, 124.0, C_INK_CARD);
         draw_rectangle(cs_x, cur_y, 4.0, 124.0, C_HP_OK);
         fonts.draw(
-            if is_host { "SERVER ACTIVE // SHARE THIS IP" } else { "CONNECTED TO SERVER" },
+            if is_host {
+                if is_web { "ROOM LIVE // SHARE CODE OR BROWSER" } else { "SERVER ACTIVE // SHARE THIS IP" }
+            } else if is_web {
+                "JOINED CLOUD ROOM"
+            } else {
+                "CONNECTED TO SERVER"
+            },
             cs_x + 14.0,
             cur_y + 24.0,
             12,
@@ -4760,7 +4877,11 @@ fn draw_pvp_lobby_ui(
         fonts.draw_display(&addr_disp, cs_x + 14.0, cur_y + 64.0, 30, C_BONE);
         fonts.draw(
             if is_host {
-                "Auto-broadcasting on LAN. Same-PC test: 127.0.0.1:7878"
+                if is_web {
+                    "Visible in Live Room Browser! Share code with friends."
+                } else {
+                    "Auto-broadcasting on LAN. Same-PC test: 127.0.0.1:7878"
+                }
             } else {
                 "Synced 4-Vessel Pact with Host."
             },
@@ -4785,14 +4906,18 @@ fn draw_pvp_lobby_ui(
         let dc_hov = mx >= cs_x && mx <= cs_x + 210.0 && my >= cur_y && my <= cur_y + 36.0;
         draw_blade(cs_x, cur_y, 210.0, 36.0, 10.0, if dc_hov { C_CRIMSON } else { C_INK_CARD });
         fonts.draw(
-            if is_host { "STOP SERVER" } else { "DISCONNECT" },
+            if is_host {
+                if is_web { "CLOSE ROOM" } else { "STOP SERVER" }
+            } else {
+                "LEAVE ROOM"
+            },
             cs_x + 18.0,
             cur_y + 23.0,
             14,
             C_BONE,
         );
         if dc_hov && clicked {
-            pvp.disconnect("Closed LAN session.", false);
+            pvp.disconnect(if is_web { "Closed cloud room." } else { "Closed LAN session." }, false);
         }
     }
 

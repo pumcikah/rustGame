@@ -88,6 +88,15 @@
 
   <script src="mq_js_bundle.js"></script>
   <script>
+    // Optional: swap in your own private WSS MQTT broker URL anytime!
+    window.ASHVEIL_BROKERS = [
+      "wss://broker.hivemq.com:8884/mqtt",
+      "wss://test.mosquitto.org:8081/mqtt",
+      "wss://broker.emqx.io:8084/mqtt"
+    ];
+  </script>
+  <script src="cloud_pvp.js"></script>
+  <script>
     (function () {
       const glCanvas = document.getElementById("glcanvas");
       const loader = document.getElementById("loader");
