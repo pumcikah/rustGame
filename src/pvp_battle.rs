@@ -1,4 +1,4 @@
-use crate::battle::{ActiveClash, ClashGrade, ClashKind};
+use crate::battle::{ActiveClash, ClashGrade, ClashKind, ParryKey};
 use crate::types::{Affinity, Combatant, Element, SkillKind, SkillTarget};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +81,11 @@ pub struct PvpBattleState {
     pub opp_one_more: bool,
     pub my_baton_bonus: bool,
     pub opp_baton_bonus: bool,
+    /// 1-turn Parry Cooldown mirrored deterministically for both fighters.
+    pub my_parry_cd: u8,
+    pub opp_parry_cd: u8,
+    parry_rng: u64,
+    last_parry_key: Option<ParryKey>,
     pub turn_number: u32,
     pub phase: PvpPhase,
     pub active_clash: Option<ActiveClash>,
@@ -107,6 +112,10 @@ impl PvpBattleState {
             opp_one_more: false,
             my_baton_bonus: false,
             opp_baton_bonus: false,
+            my_parry_cd: 0,
+            opp_parry_cd: 0,
+            parry_rng: ParryKey::seed_rng(),
+            last_parry_key: None,
             turn_number: 1,
             phase: if i_go_first {
                 PvpPhase::MyTurn
@@ -201,10 +210,16 @@ impl PvpBattleState {
     }
 
     /// Called when local player finishes their Strike Clash ring timing.
-    /// Returns `(skill_idx, strike_grade)` to send over TCP so Opponent can attempt a Parry Clash!
+    /// Returns `(skill_idx, strike_grade)` to send over TCP so Opponent can attempt a Parry Clash
+    /// (or resolves immediately if Opponent's Parry is on 1-turn cooldown!).
     pub fn finish_my_strike_clash(&mut self, grade: ClashGrade) -> Option<(usize, ClashGrade)> {
         self.active_clash = None;
         if let PvpPhase::MyStrikeClash { skill_idx } = self.phase {
+            if self.opp_parry_cd > 0 {
+                self.opp_parry_cd -= 1;
+                self.resolve_skill(PvpSide::Me, skill_idx, grade, ClashGrade::Miss);
+                return Some((skill_idx, grade));
+            }
             self.phase = PvpPhase::WaitingOppParry {
                 skill_idx,
                 strike_grade: grade,
@@ -225,9 +240,18 @@ impl PvpBattleState {
     }
 
     /// Called when Opponent sends `UseSkill(skill_idx, strike_grade)` over TCP.
-    /// If offensive, opens a live Parry Clash on our screen! If support/heal/buff, resolves immediately.
+    /// If offensive and Parry is off cooldown, opens a live Parry Clash with a random key from `[E, V, A, Q]`.
+    /// Otherwise resolves immediately without sending a `ParryResult`.
     pub fn on_opponent_skill(&mut self, skill_idx: usize, strike_grade: ClashGrade) -> bool {
         if self.is_offensive_skill(PvpSide::Opponent, skill_idx) {
+            if self.my_parry_cd > 0 {
+                self.my_parry_cd -= 1;
+                self.push_log("Parry on cooldown! Opponent's strike lands unparried.".into());
+                self.resolve_skill(PvpSide::Opponent, skill_idx, strike_grade, ClashGrade::Miss);
+                return false;
+            }
+            let key = ParryKey::pick_next(&mut self.parry_rng, self.last_parry_key);
+            self.last_parry_key = Some(key);
             self.phase = PvpPhase::MyParryClash {
                 skill_idx,
                 strike_grade,
@@ -236,11 +260,12 @@ impl PvpBattleState {
                 kind: ClashKind::Parry {
                     enemy_idx: 0,
                     skill_idx,
+                    key,
                 },
                 elapsed: 0.0,
-                duration: 0.90,
-                sweet_center: 0.70,
-                perfect_half: 0.085,
+                duration: 1.05,
+                sweet_center: 0.74,
+                perfect_half: 0.095,
                 good_half: 0.21,
             });
             true
@@ -298,6 +323,7 @@ impl PvpBattleState {
                     color: [0.40, 0.82, 1.0, 1.0],
                 });
                 self.push_log(format!("{} braces in Guard!", name));
+                self.opp_parry_cd = self.opp_parry_cd.saturating_sub(1);
                 self.phase = PvpPhase::OppTurn;
                 self.opp_party[self.opp_active].is_guarding = false;
                 self.opp_party[self.opp_active].is_down = false;
@@ -319,6 +345,7 @@ impl PvpBattleState {
                     color: [0.40, 0.82, 1.0, 1.0],
                 });
                 self.push_log(format!("{} braces in Guard!", name));
+                self.my_parry_cd = self.my_parry_cd.saturating_sub(1);
                 self.phase = PvpPhase::MyTurn;
                 self.turn_number += 1;
                 self.my_party[self.my_active].is_guarding = false;
@@ -379,11 +406,13 @@ impl PvpBattleState {
             self.push_log(format!("Switched active Vessel to {}.", new_name));
             match side {
                 PvpSide::Me => {
+                    self.opp_parry_cd = self.opp_parry_cd.saturating_sub(1);
                     self.phase = PvpPhase::OppTurn;
                     self.opp_party[self.opp_active].is_guarding = false;
                     self.opp_party[self.opp_active].is_down = false;
                 }
                 PvpSide::Opponent => {
+                    self.my_parry_cd = self.my_parry_cd.saturating_sub(1);
                     self.phase = PvpPhase::MyTurn;
                     self.turn_number += 1;
                     self.my_party[self.my_active].is_guarding = false;
@@ -440,6 +469,13 @@ impl PvpBattleState {
             | SkillKind::Drain { power, .. }
             | SkillKind::SpSiphon { power, .. }
             | SkillKind::ArmorBreak { power, .. } => {
+                // Any successful Parry (Perfect or Good) puts the defender's Parry on a 1-turn cooldown!
+                if matches!(parry_grade, ClashGrade::Perfect | ClashGrade::Good) {
+                    match defender_side {
+                        PvpSide::Me => self.my_parry_cd = 1,
+                        PvpSide::Opponent => self.opp_parry_cd = 1,
+                    }
+                }
                 // Defender Perfect Parry = 0 DMG + Instant Counter-Strike!
                 if parry_grade == ClashGrade::Perfect {
                     let counter_atk = match defender_side {
@@ -620,6 +656,10 @@ impl PvpBattleState {
                 }
             }
             SkillKind::Heal { amount } => {
+                match defender_side {
+                    PvpSide::Me => self.my_parry_cd = self.my_parry_cd.saturating_sub(1),
+                    PvpSide::Opponent => self.opp_parry_cd = self.opp_parry_cd.saturating_sub(1),
+                }
                 let healed = match attacker_side {
                     PvpSide::Me => self.my_party[self.my_active].heal(amount),
                     PvpSide::Opponent => self.opp_party[self.opp_active].heal(amount),
@@ -635,6 +675,10 @@ impl PvpBattleState {
                 });
             }
             SkillKind::TeamHeal { amount } => {
+                match defender_side {
+                    PvpSide::Me => self.my_parry_cd = self.my_parry_cd.saturating_sub(1),
+                    PvpSide::Opponent => self.opp_parry_cd = self.opp_parry_cd.saturating_sub(1),
+                }
                 let party = match attacker_side {
                     PvpSide::Me => &mut self.my_party,
                     PvpSide::Opponent => &mut self.opp_party,
@@ -655,6 +699,10 @@ impl PvpBattleState {
                 });
             }
             SkillKind::BuffAttack { turns } => {
+                match defender_side {
+                    PvpSide::Me => self.my_parry_cd = self.my_parry_cd.saturating_sub(1),
+                    PvpSide::Opponent => self.opp_parry_cd = self.opp_parry_cd.saturating_sub(1),
+                }
                 match attacker_side {
                     PvpSide::Me => self.my_party[self.my_active].atk_buff_turns = turns,
                     PvpSide::Opponent => self.opp_party[self.opp_active].atk_buff_turns = turns,
@@ -824,5 +872,55 @@ mod tests {
         assert!(client.me().hp < client.me().max_hp, "Perfect Parry Counter must damage attacker");
         assert_eq!(host.phase, PvpPhase::MyTurn);
         assert_eq!(client.phase, PvpPhase::OppTurn);
+    }
+
+    #[test]
+    fn pvp_parry_cooldown_stays_in_sync_across_host_and_client() {
+        let p_host = starter_party();
+        let p_client = starter_party();
+
+        let mut host = PvpBattleState::new(
+            "Host".into(),
+            "Client".into(),
+            p_host.clone(),
+            p_client.clone(),
+            true,
+        );
+        let mut client = PvpBattleState::new(
+            "Client".into(),
+            "Host".into(),
+            p_client,
+            p_host,
+            false,
+        );
+
+        // Turn 1: Host attacks Client -> Client gets Perfect Parry -> Client parry goes on 1T CD!
+        assert!(host.begin_my_skill(0).unwrap().is_none());
+        let (sk, sg) = host.finish_my_strike_clash(ClashGrade::Good).unwrap();
+        assert!(client.on_opponent_skill(sk, sg));
+        let pg = client.finish_my_parry_clash(ClashGrade::Perfect).unwrap();
+        host.on_opponent_parry(pg);
+        assert_eq!(client.my_parry_cd, 1);
+        assert_eq!(host.opp_parry_cd, 1);
+
+        // Turn 2: Client attacks Host -> Host misses parry (no CD on Host)
+        assert!(client.begin_my_skill(0).unwrap().is_none());
+        let (sk2, sg2) = client.finish_my_strike_clash(ClashGrade::Miss).unwrap();
+        assert!(host.on_opponent_skill(sk2, sg2));
+        let pg2 = host.finish_my_parry_clash(ClashGrade::Miss).unwrap();
+        client.on_opponent_parry(pg2);
+        assert_eq!(host.my_parry_cd, 0);
+        assert_eq!(client.my_parry_cd, 1);
+
+        // Turn 3: Host attacks Client again -> Client's parry is on CD, so BOTH skip WaitingOppParry / MyParryClash!
+        assert!(host.begin_my_skill(0).unwrap().is_none());
+        let (sk3, sg3) = host.finish_my_strike_clash(ClashGrade::Good).unwrap();
+        assert_eq!(host.phase, PvpPhase::OppTurn, "Host must resolve immediately when Opp parry is on CD");
+        assert!(!client.on_opponent_skill(sk3, sg3), "Client must skip Parry Clash while on CD");
+        assert_eq!(client.phase, PvpPhase::MyTurn);
+        assert_eq!(client.my_parry_cd, 0, "Client parry CD must reset after 1 skipped attack");
+        assert_eq!(host.opp_parry_cd, 0, "Host view of Opp parry CD must reset in lockstep");
+        assert_eq!(host.me().hp, client.opp().hp);
+        assert_eq!(host.opp().hp, client.me().hp);
     }
 }

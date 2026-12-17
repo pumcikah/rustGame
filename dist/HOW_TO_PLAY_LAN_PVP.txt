@@ -37,9 +37,11 @@ HOW TO PLAY LOCAL PVP (OPEN COLOSSEUM):
      - Host clicks START COLOSSEUM DUEL [ENTER] to battle!
 
 CONTROLS IN PVP DUEL:
-  - Mouse Click / 1, 2, G : Pick Skills, Switch (Baton Pass), or Guard
-  - SPACE / Left-Click    : Time Strike Clash (attacking) & Parry Clash
-                            (defending! Perfect Parry = 0 dmg + Counter!)
-  - Q / E                 : Orbit Colosseum camera
+  - Mouse Click / 1, 2, G : Pick Skills, Switch (hover to inspect skills,
+                            live DMG & SP costs), or Guard
+  - SPACE / Left-Click    : Time Strike Clash (attacking)
+  - E / V / A / Q         : Time Parry Clash using the prompted key!
+                            (Perfect Parry = 0 dmg + Counter; 1-turn CD)
+  - Q / E (outside clash) : Orbit Colosseum camera
   - ESC                   : Return to Lobby
 ====================================================================

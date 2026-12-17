@@ -9,9 +9,55 @@ pub enum ClashGrade {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParryKey {
+    E,
+    V,
+    A,
+    Q,
+}
+
+impl ParryKey {
+    pub const POOL: [ParryKey; 4] = [ParryKey::E, ParryKey::V, ParryKey::A, ParryKey::Q];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ParryKey::E => "E",
+            ParryKey::V => "V",
+            ParryKey::A => "A",
+            ParryKey::Q => "Q",
+        }
+    }
+
+    pub fn seed_rng() -> u64 {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0xA5A5_1234_5678_9ABC);
+        let mixed = nanos ^ 0x9E37_79B9_7F4A_7C15;
+        if mixed == 0 { 0xCAFE_BABE_1337_0042 } else { mixed }
+    }
+
+    /// Picks a random key from `[E, V, A, Q]`, never repeating the immediately previous parry key.
+    pub fn pick_next(rng: &mut u64, last: Option<ParryKey>) -> ParryKey {
+        let mut x = if *rng == 0 { 0xCAFE_BABE_1337_0042 } else { *rng };
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        *rng = x;
+        let r = (x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 32) as usize;
+        let candidates: Vec<ParryKey> = Self::POOL
+            .iter()
+            .copied()
+            .filter(|&k| Some(k) != last)
+            .collect();
+        candidates[r % candidates.len()]
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClashKind {
     Strike { skill_idx: usize, target_enemy: usize },
-    Parry { enemy_idx: usize, skill_idx: usize },
+    Parry { enemy_idx: usize, skill_idx: usize, key: ParryKey },
     AllOutFinisher,
 }
 
@@ -106,6 +152,11 @@ pub struct BattleState {
     pub active_clash: Option<ActiveClash>,
     pub one_more: bool,
     pub baton_pass_bonus: bool,
+    /// Number of enemy turns remaining before Parry Clash becomes available again (1-turn CD after parry).
+    pub parry_cooldown: u8,
+    parried_this_enemy_turn: bool,
+    parry_rng: u64,
+    last_parry_key: Option<ParryKey>,
     pub enemy_turn_index: usize,
     pub turn_number: u32,
     pub log: Vec<String>,
@@ -138,6 +189,10 @@ impl BattleState {
             active_clash: None,
             one_more: false,
             baton_pass_bonus: false,
+            parry_cooldown: 0,
+            parried_this_enemy_turn: false,
+            parry_rng: ParryKey::seed_rng(),
+            last_parry_key: None,
             enemy_turn_index: 0,
             turn_number: 1,
             log: Vec::new(),
@@ -361,6 +416,7 @@ impl BattleState {
             ClashKind::Parry {
                 enemy_idx,
                 skill_idx,
+                ..
             } => {
                 self.execute_enemy_skill(enemy_idx, skill_idx, grade);
             }
@@ -857,6 +913,12 @@ impl BattleState {
 
         if self.enemy_turn_index >= self.enemies.len() {
             self.turn_number += 1;
+            if self.parried_this_enemy_turn {
+                self.parry_cooldown = 1;
+                self.parried_this_enemy_turn = false;
+            } else if self.parry_cooldown > 0 {
+                self.parry_cooldown -= 1;
+            }
             self.active_player_mut().is_guarding = false;
             self.active_player_mut().is_down = false;
             self.phase = BattlePhase::PlayerTurn;
@@ -892,17 +954,28 @@ impl BattleState {
         };
 
         if matches!(self.enemies[idx].skills[chosen_idx].kind, SkillKind::Damage { .. }) {
-            self.active_clash = Some(ActiveClash {
-                kind: ClashKind::Parry {
-                    enemy_idx: idx,
-                    skill_idx: chosen_idx,
-                },
-                elapsed: 0.0,
-                duration: 0.85,
-                sweet_center: 0.72,
-                perfect_half: 0.09,
-                good_half: 0.20,
-            });
+            if self.parry_cooldown == 0 && !self.parried_this_enemy_turn {
+                let key = ParryKey::pick_next(&mut self.parry_rng, self.last_parry_key);
+                self.last_parry_key = Some(key);
+                self.active_clash = Some(ActiveClash {
+                    kind: ClashKind::Parry {
+                        enemy_idx: idx,
+                        skill_idx: chosen_idx,
+                        key,
+                    },
+                    elapsed: 0.0,
+                    duration: 1.05,
+                    sweet_center: 0.74,
+                    perfect_half: 0.095,
+                    good_half: 0.21,
+                });
+            } else {
+                self.push_log(format!(
+                    "Parry on cooldown! {}'s attack strikes straight through.",
+                    enemy_name
+                ));
+                self.execute_enemy_skill(idx, chosen_idx, ClashGrade::Miss);
+            }
         } else {
             self.execute_enemy_skill(idx, chosen_idx, ClashGrade::Miss);
         }
@@ -933,6 +1006,7 @@ impl BattleState {
             SkillKind::Damage { power } => {
                 // PERFECT PARRY -> 0 DAMAGE + INSTANT COUNTER-CLASH ON THE ENEMY!
                 if parry_grade == ClashGrade::Perfect {
+                    self.parried_this_enemy_turn = true;
                     let counter_dmg = (self.active_player().effective_attack() * 1.55).round() as i32;
                     let dealt = self.enemies[idx].take_damage(counter_dmg.max(12));
                     self.events.push(BattleEvent::ParryCounterVfx { enemy_idx: idx });
@@ -972,6 +1046,9 @@ impl BattleState {
                 let player = &mut self.party[self.active_party_idx];
                 let affinity = player.affinity_for(skill.element);
                 let grazed = parry_grade == ClashGrade::Good;
+                if grazed {
+                    self.parried_this_enemy_turn = true;
+                }
                 let guard_mult = if player.is_guarding || grazed { 0.5 } else { 1.0 };
                 let raw =
                     (power as f32 + enemy_atk * 1.05 - player.defense as f32 * 0.50).max(6.0);
@@ -1119,6 +1196,8 @@ impl BattleState {
         self.selected_enemy = 0;
         self.one_more = false;
         self.baton_pass_bonus = false;
+        self.parry_cooldown = 0;
+        self.parried_this_enemy_turn = false;
         self.turn_number = 1;
         self.phase = BattlePhase::PlayerTurn;
 
@@ -1210,5 +1289,62 @@ mod tests {
         battle.resolve_active_clash(ClashGrade::Perfect);
         assert_eq!(battle.active_player().hp, hp_before, "Perfect Parry must negate all damage");
         assert!(battle.enemies[0].hp < foe_hp_before, "Perfect Parry must counter-attack the enemy");
+    }
+
+    #[test]
+    fn parry_triggers_one_turn_cooldown_and_recharges_next_turn() {
+        let mut battle = BattleState::new();
+        // Keep only enemy 0 alive with lots of HP so turns cleanly alternate 1v1
+        battle.enemies.truncate(1);
+        battle.enemies[0].hp = 400;
+        battle.enemies[0].max_hp = 400;
+        // Ensure enemy 0 only has damaging skills so every turn attempts an attack
+        battle.enemies[0].skills.retain(|s| matches!(s.kind, SkillKind::Damage { .. }));
+
+        // Enemy Turn 1: Parry is ready -> triggers Parry Clash -> Perfect Parry puts Parry on 1T cooldown
+        battle.player_guard().unwrap();
+        battle.step_enemy_turn_with_clash();
+        assert!(matches!(
+            battle.active_clash.map(|c| c.kind),
+            Some(ClashKind::Parry { .. })
+        ));
+        battle.resolve_active_clash(ClashGrade::Perfect);
+        battle.step_enemy_turn_with_clash(); // finishes enemy turn -> PlayerTurn
+        assert_eq!(battle.phase, BattlePhase::PlayerTurn);
+        assert_eq!(battle.parry_cooldown, 1, "Parry must enter 1-turn cooldown after parrying");
+
+        // Enemy Turn 2: Parry is on cooldown -> attack skips Parry Clash and cooldown clears after turn
+        battle.player_guard().unwrap();
+        battle.step_enemy_turn_with_clash();
+        assert!(
+            battle.active_clash.is_none(),
+            "Enemy attack must bypass Parry Clash while on cooldown"
+        );
+        battle.step_enemy_turn_with_clash(); // finishes enemy turn -> PlayerTurn
+        assert_eq!(battle.phase, BattlePhase::PlayerTurn);
+        assert_eq!(battle.parry_cooldown, 0, "Parry cooldown must recharge after 1 skipped turn");
+
+        // Enemy Turn 3: Parry is ready again -> triggers Parry Clash!
+        battle.player_guard().unwrap();
+        battle.step_enemy_turn_with_clash();
+        assert!(matches!(
+            battle.active_clash.map(|c| c.kind),
+            Some(ClashKind::Parry { .. })
+        ));
+    }
+
+    #[test]
+    fn parry_key_pool_rotates_and_never_repeats_back_to_back() {
+        let mut rng = 0x1234_5678_9ABC_DEF1;
+        let mut last = None;
+        let mut seen = [false; 4];
+        for _ in 0..40 {
+            let k = ParryKey::pick_next(&mut rng, last);
+            assert_ne!(Some(k), last, "Consecutive parries must use different keys");
+            let idx = ParryKey::POOL.iter().position(|&p| p == k).unwrap();
+            seen[idx] = true;
+            last = Some(k);
+        }
+        assert!(seen.iter().all(|&s| s), "All 4 parry keys (E, V, A, Q) must appear in the pool");
     }
 }

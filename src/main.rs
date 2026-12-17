@@ -8,7 +8,7 @@ mod pvp_battle;
 mod render3d;
 mod types;
 
-use battle::{ActiveClash, BattleEvent, BattlePhase, BattleState, ClashGrade, ClashKind, Side};
+use battle::{ActiveClash, BattleEvent, BattlePhase, BattleState, ClashGrade, ClashKind, ParryKey, Side};
 use custom_vessel::{
     BackPart, CrownPart, StatDelta, TailPart, VesselBlueprint, VesselFinish, VesselFrame,
     WeaponPart, custom_vessel_save_path,
@@ -372,6 +372,7 @@ struct UiState {
     cam_rig: CameraRig,
     camera_orbit_offset: f32,
     elapsed: f32,
+    demo_switch_hover: Option<usize>,
 }
 
 impl UiState {
@@ -398,6 +399,7 @@ impl UiState {
             cam_rig: CameraRig::new(),
             camera_orbit_offset: 0.0,
             elapsed: 0.0,
+            demo_switch_hover: None,
         }
     }
 }
@@ -503,6 +505,8 @@ struct ShotCfg {
     wave: Option<usize>,
     demo_attack: Option<usize>,
     demo_clash: bool,
+    demo_parry_clash: bool,
+    demo_switch_hover: bool,
     demo_custom_earth: bool,
     demo_pvp_colosseum: bool,
 }
@@ -514,6 +518,8 @@ fn parse_screenshot_arg() -> Option<ShotCfg> {
     let mut wave = None;
     let mut demo_attack = None;
     let mut demo_clash = false;
+    let mut demo_parry_clash = false;
+    let mut demo_switch_hover = false;
     let mut demo_custom_earth = false;
     let mut demo_pvp_colosseum = false;
     let mut i = 1;
@@ -546,6 +552,14 @@ fn parse_screenshot_arg() -> Option<ShotCfg> {
             demo_clash = true;
             screen = AppScreen::Battle;
             i += 1;
+        } else if args[i] == "--demo-parry-clash" {
+            demo_parry_clash = true;
+            screen = AppScreen::Battle;
+            i += 1;
+        } else if args[i] == "--demo-switch-hover" {
+            demo_switch_hover = true;
+            screen = AppScreen::Battle;
+            i += 1;
         } else if args[i] == "--demo-custom-earth" {
             demo_custom_earth = true;
             screen = AppScreen::Battle;
@@ -564,6 +578,8 @@ fn parse_screenshot_arg() -> Option<ShotCfg> {
         wave,
         demo_attack,
         demo_clash,
+        demo_parry_clash,
+        demo_switch_hover,
         demo_custom_earth,
         demo_pvp_colosseum,
     })
@@ -602,6 +618,12 @@ async fn main() {
         if cfg.demo_custom_earth && battle.party.len() >= 4 {
             battle.active_party_idx = 3;
             battle.selected_enemy = 1.min(battle.enemies.len().saturating_sub(1));
+        }
+        if cfg.demo_switch_hover {
+            ui.tab = MenuTab::Switch;
+            ui.reveal_all_affinities = true;
+            battle.parry_cooldown = 1;
+            ui.demo_switch_hover = Some(3.min(battle.party.len().saturating_sub(1)));
         }
         if cfg.demo_pvp_colosseum {
             pvp.callsign = "KuroHost".to_string();
@@ -2045,6 +2067,20 @@ fn run_battle_frame(
             if let Some(c) = &mut battle.active_clash {
                 c.elapsed = c.duration * 0.62;
             }
+        } else if cfg.demo_parry_clash && frame_count == 4 {
+            battle.phase = BattlePhase::EnemyTurn;
+            battle.active_clash = Some(ActiveClash {
+                kind: ClashKind::Parry {
+                    enemy_idx: 0,
+                    skill_idx: 0,
+                    key: ParryKey::V,
+                },
+                elapsed: 1.05 * 0.66,
+                duration: 1.05,
+                sweet_center: 0.74,
+                perfect_half: 0.095,
+                good_half: 0.21,
+            });
         } else if cfg.demo_custom_earth {
             if frame_count == 4 {
                 let tgt = 1.min(battle.enemies.len().saturating_sub(1));
@@ -2059,26 +2095,32 @@ fn run_battle_frame(
 
     // --- RTE CLASH UPDATE ---
     if let Some(mut clash) = battle.active_clash {
-        let demo_freeze = shot_cfg.is_some_and(|c| c.demo_clash);
+        let demo_freeze = shot_cfg.is_some_and(|c| c.demo_clash || c.demo_parry_clash);
         if !demo_freeze {
             clash.elapsed += raw_dt;
         }
         battle.active_clash = Some(clash);
 
-        let trigger_pressed = is_key_pressed(KeyCode::Space)
-            || is_key_pressed(KeyCode::Enter)
-            || (clash.elapsed > 0.14 && is_mouse_button_pressed(MouseButton::Left));
-
-        if trigger_pressed && !demo_freeze {
-            let grade = clash.evaluate_press();
-            if grade == ClashGrade::Perfect {
-                ui.shader_impact = 1.0;
-            } else if grade == ClashGrade::Good {
-                ui.shader_impact = 0.55;
+        if !demo_freeze {
+            if let Some((grade, wrong_key)) = poll_clash_input(&clash) {
+                if wrong_key {
+                    ui.popups.push(FloatingText {
+                        world_pos: player_world_pos() + vec3(-0.35, 2.35, 0.0),
+                        rise: 0.0,
+                        text: "WRONG KEY!".to_string(),
+                        color: C_CRIMSON_HI,
+                        timer: 1.0,
+                        max_time: 1.0,
+                    });
+                } else if grade == ClashGrade::Perfect {
+                    ui.shader_impact = 1.0;
+                } else if grade == ClashGrade::Good {
+                    ui.shader_impact = 0.55;
+                }
+                battle.resolve_active_clash(grade);
+            } else if clash.elapsed >= clash.duration {
+                battle.resolve_active_clash(ClashGrade::Miss);
             }
-            battle.resolve_active_clash(grade);
-        } else if clash.elapsed >= clash.duration && !demo_freeze {
-            battle.resolve_active_clash(ClashGrade::Miss);
         }
     }
 
@@ -2135,13 +2177,15 @@ fn run_battle_frame(
         }
     }
 
-    if is_key_down(KeyCode::Q) {
-        ui.camera_orbit_offset -= raw_dt * 1.15;
+    if battle.active_clash.is_none() {
+        if is_key_down(KeyCode::Q) {
+            ui.camera_orbit_offset -= raw_dt * 1.15;
+        }
+        if is_key_down(KeyCode::E) {
+            ui.camera_orbit_offset += raw_dt * 1.15;
+        }
+        ui.camera_orbit_offset = ui.camera_orbit_offset.clamp(-0.75, 0.85);
     }
-    if is_key_down(KeyCode::E) {
-        ui.camera_orbit_offset += raw_dt * 1.15;
-    }
-    ui.camera_orbit_offset = ui.camera_orbit_offset.clamp(-0.75, 0.85);
 
     if battle.active_clash.is_none() {
         if is_key_pressed(KeyCode::Tab) {
@@ -2656,23 +2700,68 @@ fn run_battle_frame(
     draw_phase_overlay(battle, ui, squad, fonts, w, h, mx, my, clicked)
 }
 
+fn parry_key_to_keycode(k: ParryKey) -> KeyCode {
+    match k {
+        ParryKey::E => KeyCode::E,
+        ParryKey::V => KeyCode::V,
+        ParryKey::A => KeyCode::A,
+        ParryKey::Q => KeyCode::Q,
+    }
+}
+
+/// Evaluates frame input for an active RTE clash.
+/// Returns `Some((grade, wrong_parry_key))`.
+/// Parry Clashes strictly require the randomly chosen key from `[E, V, A, Q]` — pressing a
+/// different key from the pool fails the parry immediately so keys cannot be mashed.
+fn poll_clash_input(clash: &ActiveClash) -> Option<(ClashGrade, bool)> {
+    match clash.kind {
+        ClashKind::Parry { key, .. } => {
+            if is_key_pressed(parry_key_to_keycode(key)) {
+                return Some((clash.evaluate_press(), false));
+            }
+            for &other in &ParryKey::POOL {
+                if other != key && is_key_pressed(parry_key_to_keycode(other)) {
+                    return Some((ClashGrade::Miss, true));
+                }
+            }
+            None
+        }
+        ClashKind::Strike { .. } | ClashKind::AllOutFinisher => {
+            let pressed = is_key_pressed(KeyCode::Space)
+                || is_key_pressed(KeyCode::Enter)
+                || (clash.elapsed > 0.14 && is_mouse_button_pressed(MouseButton::Left));
+            if pressed {
+                Some((clash.evaluate_press(), false))
+            } else {
+                None
+            }
+        }
+    }
+}
+
 fn draw_rte_clash_overlay(clash: &ActiveClash, anchor: Vec2, fonts: &FontSet, w: f32, h: f32) {
     let p = clash.progress();
-    let (title, sub, accent) = match clash.kind {
+    let (title, sub, key_txt, accent, is_parry) = match clash.kind {
         ClashKind::Strike { .. } => (
-            "STRIKE CLASH  //  PRESS [SPACE]",
+            "STRIKE CLASH  //  PRESS [SPACE]".to_string(),
             "PERFECT = 1.35x DMG + 4 SP",
+            "SPACE".to_string(),
             C_ALLY_GOLD,
+            false,
         ),
-        ClashKind::Parry { .. } => (
-            "PARRY CLASH!  //  PRESS [SPACE]",
-            "PERFECT = 0 DMG + COUNTER-STRIKE!",
+        ClashKind::Parry { key, .. } => (
+            format!("PARRY CLASH!  //  PRESS [{}]", key.label()),
+            "PERFECT = 0 DMG + COUNTER!  //  1T COOLDOWN AFTER PARRY",
+            key.label().to_string(),
             C_CRIMSON_HI,
+            true,
         ),
         ClashKind::AllOutFinisher => (
-            "FINISHER CLASH  //  PRESS [SPACE]",
+            "FINISHER CLASH  //  PRESS [SPACE]".to_string(),
             "PERFECT = 1.45x OVERKILL!",
+            "SPACE".to_string(),
             C_CRIMSON_HI,
+            false,
         ),
     };
 
@@ -2714,26 +2803,42 @@ fn draw_rte_clash_overlay(clash: &ActiveClash, anchor: Vec2, fonts: &FontSet, w:
         draw_line(p0.x, p0.y, p1.x, p1.y, 2.5, accent);
     }
 
-    let key_txt = "SPACE";
-    let kd = fonts.measure(key_txt, 22, true);
-    draw_blade(cx - 42.0, cy - 16.0, 88.0, 32.0, 10.0, if in_perfect { accent } else { C_INK_DARK });
-    fonts.draw_display(
-        key_txt,
-        cx - kd.width * 0.5,
-        cy + 9.0,
-        22,
-        if in_perfect { Color::new(0.05, 0.05, 0.07, 1.0) } else { C_BONE },
-    );
+    if is_parry {
+        // Bold keycap right at the heart of the ring so the player reads E / V / A / Q instantly!
+        let bw = 64.0;
+        let bh = 52.0;
+        let fill = if in_perfect { C_ALLY_GOLD } else { C_CRIMSON };
+        draw_blade(cx - bw * 0.5, cy - bh * 0.5, bw, bh, 10.0, fill);
+        draw_blade_outline(cx - bw * 0.5, cy - bh * 0.5, bw, bh, 10.0, 2.0, WHITE);
+        let kd = fonts.measure(&key_txt, 38, true);
+        fonts.draw_display(
+            &key_txt,
+            cx - kd.width * 0.5,
+            cy + 14.0,
+            38,
+            if in_perfect { Color::new(0.05, 0.05, 0.07, 1.0) } else { WHITE },
+        );
+    } else {
+        let kd = fonts.measure(&key_txt, 22, true);
+        draw_blade(cx - 42.0, cy - 16.0, 88.0, 32.0, 10.0, if in_perfect { accent } else { C_INK_DARK });
+        fonts.draw_display(
+            &key_txt,
+            cx - kd.width * 0.5,
+            cy + 9.0,
+            22,
+            if in_perfect { Color::new(0.05, 0.05, 0.07, 1.0) } else { C_BONE },
+        );
+    }
 
-    let bar_w = 340.0;
+    let bar_w = 360.0;
     let bar_h = 14.0;
     let bx = w * 0.5 - bar_w * 0.5;
     let by = h - 134.0;
 
-    let td = fonts.measure(title, 26, true);
+    let td = fonts.measure(&title, 26, true);
     draw_blade(bx - 12.0, by - 46.0, bar_w + 28.0, 38.0, 14.0, C_INK_DARK);
     draw_rectangle(bx - 12.0, by - 46.0, 5.0, 38.0, accent);
-    fonts.draw_display(title, w * 0.5 - td.width * 0.5, by - 17.0, 26, accent);
+    fonts.draw_display(&title, w * 0.5 - td.width * 0.5, by - 17.0, 26, accent);
 
     draw_rectangle(bx, by, bar_w, bar_h, C_INK_DARK);
     draw_rectangle_lines(bx, by, bar_w, bar_h, 1.0, C_HAIRLINE);
@@ -2958,8 +3063,15 @@ fn draw_compact_command_menu(
     }
 
     if !is_player {
-        draw_blade(x, list_y, 268.0, 38.0, 12.0, C_INK_DARK);
-        fonts.draw("Enemy phase - Ready [SPACE] to parry!", x + 14.0, list_y + 24.0, 14, C_ALLY_GOLD);
+        let on_cd = battle.parry_cooldown > 0;
+        draw_blade(x, list_y, 336.0, 38.0, 12.0, C_INK_DARK);
+        draw_rectangle(x, list_y, 4.0, 38.0, if on_cd { C_CRIMSON } else { C_ALLY_GOLD });
+        let msg = if on_cd {
+            "Enemy phase  //  PARRY ON COOLDOWN (1T)"
+        } else {
+            "Enemy phase  //  Watch for PARRY key [E/V/A/Q]!"
+        };
+        fonts.draw(msg, x + 14.0, list_y + 24.0, 14, if on_cd { C_CRIMSON_HI } else { C_ALLY_GOLD });
         return;
     }
 
@@ -3067,15 +3179,34 @@ fn draw_compact_command_menu(
         MenuTab::Switch => {
             let row_h = 44.0;
             let gap = 5.0;
+            let mut hovered_vessel_idx: Option<usize> = None;
+            let mut switched_idx: Option<usize> = None;
             for i in 0..battle.party.len() {
                 let m = &battle.party[i];
                 let y = list_y + i as f32 * (row_h + gap);
                 let is_active = i == battle.active_party_idx;
                 let can_switch = !is_active && m.is_alive();
-                let hovered = can_switch && mx >= x && mx <= x + menu_w && my >= y && my <= y + row_h;
-                let slide = if hovered { 8.0 } else { 0.0 };
+                let card_hovered = mx >= x && mx <= x + menu_w && my >= y && my <= y + row_h;
+                if card_hovered {
+                    hovered_vessel_idx = Some(i);
+                }
+                let is_inspected = card_hovered || ui.demo_switch_hover == Some(i);
+                let slide = if card_hovered && can_switch {
+                    8.0
+                } else if is_inspected {
+                    4.0
+                } else {
+                    0.0
+                };
 
-                draw_blade(x + slide, y, menu_w, row_h, 12.0, if hovered { C_INK_HOVER } else { C_INK_CARD });
+                draw_blade(
+                    x + slide,
+                    y,
+                    menu_w,
+                    row_h,
+                    12.0,
+                    if is_inspected { C_INK_HOVER } else { C_INK_CARD },
+                );
                 draw_rectangle(
                     x + slide,
                     y,
@@ -3083,6 +3214,17 @@ fn draw_compact_command_menu(
                     row_h,
                     if is_active { C_ALLY_GOLD } else { rgba(m.visual.primary) },
                 );
+                if is_inspected {
+                    draw_blade_outline(
+                        x + slide,
+                        y,
+                        menu_w,
+                        row_h,
+                        12.0,
+                        1.2,
+                        if is_active { C_ALLY_GOLD } else { C_CRIMSON },
+                    );
+                }
                 fonts.draw(&m.name, x + slide + 14.0, y + 21.0, 17, C_BONE);
                 let tag = if is_active {
                     "ACTIVE"
@@ -3109,12 +3251,31 @@ fn draw_compact_command_menu(
                     C_MUTED,
                 );
 
-                if hovered && clicked {
-                    let _ = battle.player_switch(i);
-                    ui.tab = MenuTab::Skills;
-                    ui.focused_skill = 0;
-                    break;
+                if card_hovered && can_switch && clicked {
+                    switched_idx = Some(i);
                 }
+            }
+
+            if let Some(inspect_i) = hovered_vessel_idx.or(ui.demo_switch_hover) {
+                if let Some(unit) = battle.party.get(inspect_i) {
+                    let target = battle.enemies.get(battle.selected_enemy);
+                    draw_switch_vessel_popup(
+                        unit,
+                        target,
+                        ui.reveal_all_affinities,
+                        inspect_i == battle.active_party_idx,
+                        battle.one_more,
+                        fonts,
+                        x + menu_w + 18.0,
+                        h - 24.0,
+                    );
+                }
+            }
+
+            if let Some(sw_i) = switched_idx {
+                let _ = battle.player_switch(sw_i);
+                ui.tab = MenuTab::Skills;
+                ui.focused_skill = 0;
             }
         }
         MenuTab::Items => {
@@ -3148,11 +3309,233 @@ fn draw_compact_command_menu(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn draw_switch_vessel_popup(
+    unit: &Combatant,
+    target: Option<&Combatant>,
+    reveal_all: bool,
+    is_active: bool,
+    one_more: bool,
+    fonts: &FontSet,
+    px: f32,
+    bottom_y: f32,
+) {
+    let pw = 456.0;
+    let ph = 264.0;
+    let py = bottom_y - ph;
+    let accent = if is_active { C_ALLY_GOLD } else { rgba(unit.visual.primary) };
+
+    draw_blade(px, py, pw, ph, 14.0, Color::new(0.06, 0.06, 0.08, 0.96));
+    draw_blade_outline(px, py, pw, ph, 14.0, 1.3, C_HAIRLINE);
+    draw_rectangle(px, py, 4.0, ph, accent);
+
+    // Header: Vessel Name + Role + Status Pill
+    fonts.draw_display(&unit.name.to_uppercase(), px + 16.0, py + 24.0, 21, C_BONE);
+    let name_w = fonts.measure(&unit.name.to_uppercase(), 21, true).width;
+    fonts.draw(&unit.role, px + 24.0 + name_w, py + 22.0, 12, C_MUTED);
+
+    let (status_txt, status_col) = if is_active {
+        ("ACTIVE", C_ALLY_GOLD)
+    } else if !unit.is_alive() {
+        ("KO", C_CRIMSON_HI)
+    } else if one_more {
+        ("BATON +25%", C_ALLY_GOLD)
+    } else {
+        ("READY", C_HP_OK)
+    };
+    let sw = fonts.measure(status_txt, 12, false).width;
+    fonts.draw(status_txt, px + pw - sw - 20.0, py + 21.0, 12, status_col);
+
+    // Stats Row (generous breathing room)
+    let stat_line = format!(
+        "HP {}/{}   |   SP {}/{}   |   ATK {}   |   DEF {}",
+        unit.hp, unit.max_hp, unit.sp, unit.max_sp, unit.attack, unit.defense
+    );
+    fonts.draw(&stat_line, px + 16.0, py + 42.0, 12, C_BONE);
+
+    // Affinities Row (dedicated line so even 3-4 resistances never crowd stats!)
+    let mut weaks = Vec::new();
+    let mut resists = Vec::new();
+    for el in [
+        Element::Physical,
+        Element::Fire,
+        Element::Ice,
+        Element::Electric,
+        Element::Wind,
+        Element::Shadow,
+        Element::Earth,
+    ] {
+        match unit.affinity_for(el) {
+            Affinity::Weak => weaks.push(el.short_label()),
+            Affinity::Resist | Affinity::Null => resists.push(el.short_label()),
+            Affinity::Neutral => {}
+        }
+    }
+    let wk_str = format!(
+        "WEAK: {}",
+        if weaks.is_empty() { "NONE".to_string() } else { weaks.join(" / ") }
+    );
+    fonts.draw(
+        &wk_str,
+        px + 16.0,
+        py + 58.0,
+        11,
+        if weaks.is_empty() { C_MUTED } else { C_CRIMSON_HI },
+    );
+    let rs_str = format!(
+        "RESIST: {}",
+        if resists.is_empty() { "NONE".to_string() } else { resists.join(" / ") }
+    );
+    let rsw = fonts.measure(&rs_str, 11, false).width;
+    fonts.draw(
+        &rs_str,
+        px + pw - rsw - 22.0,
+        py + 58.0,
+        11,
+        if resists.is_empty() { C_MUTED } else { C_SP_BLUE },
+    );
+
+    draw_line(px + 14.0, py + 68.0, px + pw - 22.0, py + 68.0, 1.0, C_HAIRLINE);
+
+    // Column Labels
+    fonts.draw("SKILL", px + 18.0, py + 83.0, 11, C_MUTED);
+    fonts.draw("DMG / EFFECT", px + 196.0, py + 83.0, 11, C_MUTED);
+    let sp_hdr = "COST";
+    let shw = fonts.measure(sp_hdr, 11, false).width;
+    fonts.draw(sp_hdr, px + pw - shw - 22.0, py + 83.0, 11, C_MUTED);
+
+    // 4 Skill Rows
+    let row_y0 = py + 90.0;
+    let row_h = 37.0;
+    let row_gap = 5.0;
+    for (idx, skill) in unit.skills.iter().take(4).enumerate() {
+        let ry = row_y0 + idx as f32 * (row_h + row_gap);
+        let affordable = unit.sp >= skill.sp_cost;
+        let el_col = rgba(skill.element.color_rgba());
+
+        draw_rectangle(px + 14.0, ry, pw - 34.0, row_h, C_INK_CARD);
+        draw_rectangle(px + 14.0, ry, 4.0, row_h, if affordable { el_col } else { C_MUTED });
+
+        // Skill Name + Element Tag
+        fonts.draw(
+            skill.name,
+            px + 25.0,
+            ry + 16.0,
+            14,
+            if affordable { C_BONE } else { C_MUTED },
+        );
+        let target_lbl = match skill.target {
+            SkillTarget::AllEnemies => "ALL FOES",
+            SkillTarget::SingleEnemy => "1 FOE",
+            SkillTarget::SelfUnit => "SELF",
+            SkillTarget::AllAllies => "ALL ALLIES",
+        };
+        fonts.draw(
+            &format!("{}  •  {}", skill.element.short_label(), target_lbl),
+            px + 25.0,
+            ry + 31.0,
+            11,
+            if affordable { el_col } else { C_MUTED },
+        );
+
+        // Live Estimated Damage / Effect
+        let (dmg_txt, dmg_col, badge_opt): (String, Color, Option<(&str, Color)>) = match skill.kind {
+            SkillKind::Damage { power }
+            | SkillKind::Drain { power, .. }
+            | SkillKind::SpSiphon { power, .. }
+            | SkillKind::ArmorBreak { power, .. } => {
+                let extra = match skill.kind {
+                    SkillKind::Drain { heal_pct, .. } => format!(" (+{}% HP)", heal_pct),
+                    SkillKind::SpSiphon { sp_gain, .. } => format!(" (+{} SP)", sp_gain),
+                    SkillKind::ArmorBreak { .. } => " (DEF-)".to_string(),
+                    _ => String::new(),
+                };
+                if let Some(t) = target {
+                    let known = reveal_all || t.is_affinity_known(skill.element);
+                    let aff = t.affinity_for(skill.element);
+                    let raw = (power as f32 + unit.effective_attack() * 1.25 - t.defense as f32 * 0.45)
+                        .max(8.0);
+                    if known && aff == Affinity::Null {
+                        ("0 DMG".to_string(), C_MUTED, Some(("NULL", C_MUTED)))
+                    } else {
+                        let mult = if known {
+                            aff.multiplier() * t.incoming_vuln_mult()
+                        } else {
+                            t.incoming_vuln_mult()
+                        };
+                        let est = (raw * mult).round() as i32;
+                        let badge = if known {
+                            match aff {
+                                Affinity::Weak => Some(("WEAK!", C_CRIMSON_HI)),
+                                Affinity::Resist => Some(("RES", C_SP_BLUE)),
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        };
+                        let col = if badge.is_some_and(|(b, _)| b == "WEAK!") {
+                            C_ALLY_GOLD
+                        } else {
+                            C_BONE
+                        };
+                        (format!("~{} DMG{}", est, extra), col, badge)
+                    }
+                } else {
+                    (format!("{} POW{}", power, extra), C_BONE, None)
+                }
+            }
+            SkillKind::Heal { amount } => (format!("HEAL +{} HP", amount), C_HP_OK, None),
+            SkillKind::TeamHeal { amount } => (format!("PACT +{} HP", amount), C_HP_OK, None),
+            SkillKind::BuffAttack { turns } => (format!("+35% ATK ({}T)", turns), C_ALLY_GOLD, None),
+        };
+
+        fonts.draw(&dmg_txt, px + 196.0, ry + 17.0, 14, dmg_col);
+        if let Some((b_txt, b_col)) = badge_opt {
+            fonts.draw(b_txt, px + 196.0, ry + 32.0, 11, b_col);
+        }
+
+        // SP Cost
+        let cost_txt = if skill.sp_cost == 0 {
+            "FREE".to_string()
+        } else {
+            format!("{} SP", skill.sp_cost)
+        };
+        let cw = fonts.measure(&cost_txt, 14, false).width;
+        let cost_col = if skill.sp_cost == 0 {
+            C_MUTED
+        } else if affordable {
+            C_SP_BLUE
+        } else {
+            C_CRIMSON_HI
+        };
+        fonts.draw(&cost_txt, px + pw - cw - 24.0, ry + 23.0, 14, cost_col);
+    }
+}
+
+fn draw_parry_status_badge(parry_cd: u8, fonts: &FontSet, right_edge: f32, y: f32) {
+    let bw = 204.0;
+    let bh = 24.0;
+    let bx = right_edge - bw;
+    let on_cd = parry_cd > 0;
+    let accent = if on_cd { C_CRIMSON_HI } else { C_ALLY_GOLD };
+    draw_right_plaque(bx, y, bw, bh, 10.0, C_INK_DARK);
+    draw_right_plaque_outline(bx, y, bw, bh, 10.0, 1.1, accent);
+    draw_rectangle(right_edge - 4.0, y, 4.0, bh, accent);
+    let label = if on_cd {
+        format!("PARRY CD: {}T  //  GUARD", parry_cd)
+    } else {
+        "PARRY READY  [E/V/A/Q]".to_string()
+    };
+    let lw = fonts.measure(&label, 12, false).width;
+    fonts.draw(&label, right_edge - lw - 12.0, y + 16.0, 12, accent);
+}
+
 fn draw_compact_party_corner(battle: &BattleState, fonts: &FontSet, w: f32, h: f32) {
     let right_edge = w - 24.0;
     let card_h = 39.0;
     let gap = 5.0;
     let start_y = h - 22.0 - (battle.party.len() as f32 * (card_h + gap) - gap);
+    draw_parry_status_badge(battle.parry_cooldown, fonts, right_edge, start_y - 30.0);
 
     for (idx, m) in battle.party.iter().enumerate() {
         let active = idx == battle.active_party_idx;
@@ -3935,19 +4318,25 @@ fn run_pvp_battle_frame(
         clash.elapsed += raw_dt;
         pb.active_clash = Some(clash);
 
-        let pressed = is_key_pressed(KeyCode::Space)
-            || is_key_pressed(KeyCode::Enter)
-            || (clash.elapsed > 0.14 && is_mouse_button_pressed(MouseButton::Left));
-        let finished_grade = if pressed {
-            Some(clash.evaluate_press())
+        let finished = if let Some((grade, wrong_key)) = poll_clash_input(&clash) {
+            Some((grade, wrong_key))
         } else if clash.elapsed >= clash.duration {
-            Some(ClashGrade::Miss)
+            Some((ClashGrade::Miss, false))
         } else {
             None
         };
 
-        if let Some(grade) = finished_grade {
-            if grade == ClashGrade::Perfect {
+        if let Some((grade, wrong_key)) = finished {
+            if wrong_key {
+                ui.popups.push(FloatingText {
+                    world_pos: pvp_my_pos() + vec3(-0.35, 2.35, 0.0),
+                    rise: 0.0,
+                    text: "WRONG KEY!".to_string(),
+                    color: C_CRIMSON_HI,
+                    timer: 1.0,
+                    max_time: 1.0,
+                });
+            } else if grade == ClashGrade::Perfect {
                 ui.shader_impact = 1.0;
             } else if grade == ClashGrade::Good {
                 ui.shader_impact = 0.55;
@@ -3986,13 +4375,15 @@ fn run_pvp_battle_frame(
         }
     }
 
-    if is_key_down(KeyCode::Q) {
-        ui.camera_orbit_offset -= raw_dt * 1.15;
+    if pb.active_clash.is_none() {
+        if is_key_down(KeyCode::Q) {
+            ui.camera_orbit_offset -= raw_dt * 1.15;
+        }
+        if is_key_down(KeyCode::E) {
+            ui.camera_orbit_offset += raw_dt * 1.15;
+        }
+        ui.camera_orbit_offset = ui.camera_orbit_offset.clamp(-0.80, 0.80);
     }
-    if is_key_down(KeyCode::E) {
-        ui.camera_orbit_offset += raw_dt * 1.15;
-    }
-    ui.camera_orbit_offset = ui.camera_orbit_offset.clamp(-0.80, 0.80);
 
     // Update motion, particles, popups & shaders
     if ui.shake_timer > 0.0 {
@@ -4317,6 +4708,12 @@ fn run_pvp_battle_frame(
     };
     let tbw = fonts.measure(turn_badge, 12, false).width;
     fonts.draw(turn_badge, tx + tw - tbw - 22.0, 61.0, 12, C_ALLY_GOLD);
+    if pb.opp_parry_cd > 0 {
+        let bx = tx + tw + 8.0;
+        draw_blade(bx, 22.0, 148.0, 24.0, 9.0, C_INK_DARK);
+        draw_rectangle(bx, 22.0, 3.0, 24.0, C_ALLY_GOLD);
+        fonts.draw("OPP PARRY CD: 1T", bx + 12.0, 38.0, 12, C_ALLY_GOLD);
+    }
 
     // Zone 2 (Bottom-Left): Action Dock (MyTurn) OR Waiting Banner (OppTurn)
     if pb.active_clash.is_none() && !matches!(pb.phase, PvpPhase::Victory | PvpPhase::Defeat) {
@@ -4420,16 +4817,68 @@ fn run_pvp_battle_frame(
                 MenuTab::Switch => {
                     let row_h = 42.0;
                     let gap = 5.0;
+                    let mut hovered_vessel_idx: Option<usize> = None;
+                    let mut switched_idx: Option<usize> = None;
                     for i in 0..pb.my_party.len() {
                         let m = &pb.my_party[i];
                         let y = list_y + i as f32 * (row_h + gap);
                         let is_act = i == pb.my_active;
                         let can_sw = !is_act && m.is_alive();
-                        let hov = can_sw && mx >= x && mx <= x + menu_w && my >= y && my <= y + row_h;
-                        let slide = if hov { 8.0 } else { 0.0 };
-                        draw_blade(x + slide, y, menu_w, row_h, 12.0, if hov { C_INK_HOVER } else { C_INK_CARD });
-                        draw_rectangle(x + slide, y, 4.0, row_h, if is_act { C_ALLY_GOLD } else { rgba(m.visual.primary) });
+                        let card_hov = mx >= x && mx <= x + menu_w && my >= y && my <= y + row_h;
+                        if card_hov {
+                            hovered_vessel_idx = Some(i);
+                        }
+                        let slide = if card_hov && can_sw {
+                            8.0
+                        } else if card_hov {
+                            4.0
+                        } else {
+                            0.0
+                        };
+                        draw_blade(
+                            x + slide,
+                            y,
+                            menu_w,
+                            row_h,
+                            12.0,
+                            if card_hov { C_INK_HOVER } else { C_INK_CARD },
+                        );
+                        draw_rectangle(
+                            x + slide,
+                            y,
+                            4.0,
+                            row_h,
+                            if is_act { C_ALLY_GOLD } else { rgba(m.visual.primary) },
+                        );
+                        if card_hov {
+                            draw_blade_outline(
+                                x + slide,
+                                y,
+                                menu_w,
+                                row_h,
+                                12.0,
+                                1.2,
+                                if is_act { C_ALLY_GOLD } else { C_CRIMSON },
+                            );
+                        }
                         fonts.draw(&m.name.to_uppercase(), x + slide + 14.0, y + 19.0, 15, C_BONE);
+                        let tag = if is_act {
+                            "ACTIVE"
+                        } else if !m.is_alive() {
+                            "KO"
+                        } else if pb.my_one_more {
+                            "BATON +25%"
+                        } else {
+                            "SWITCH"
+                        };
+                        let tw_tag = fonts.measure(tag, 12, false).width;
+                        fonts.draw(
+                            tag,
+                            x + slide + menu_w - tw_tag - 16.0,
+                            y + 18.0,
+                            12,
+                            if is_act || (pb.my_one_more && can_sw) { C_ALLY_GOLD } else { C_MUTED },
+                        );
                         fonts.draw(
                             &format!("HP {}/{}  SP {}/{}", m.hp, m.max_hp, m.sp, m.max_sp),
                             x + slide + 14.0,
@@ -4437,21 +4886,42 @@ fn run_pvp_battle_frame(
                             12,
                             C_MUTED,
                         );
-                        if hov && clicked && pb.apply_switch(PvpSide::Me, i).is_ok() {
-                            outgoing.push(PvpMsg::SwitchUnit { party_idx: i });
+                        if card_hov && can_sw && clicked {
+                            switched_idx = Some(i);
+                        }
+                    }
+
+                    if let Some(inspect_i) = hovered_vessel_idx {
+                        if let Some(unit) = pb.my_party.get(inspect_i) {
+                            draw_switch_vessel_popup(
+                                unit,
+                                Some(pb.opp()),
+                                false,
+                                inspect_i == pb.my_active,
+                                pb.my_one_more,
+                                fonts,
+                                x + menu_w + 18.0,
+                                h - 24.0,
+                            );
+                        }
+                    }
+
+                    if let Some(sw_i) = switched_idx {
+                        if pb.apply_switch(PvpSide::Me, sw_i).is_ok() {
+                            outgoing.push(PvpMsg::SwitchUnit { party_idx: sw_i });
                             ui.tab = MenuTab::Skills;
-                            break;
                         }
                     }
                 }
             }
         } else {
             let wait_y = h - 76.0;
-            draw_blade(x, wait_y, 390.0, 48.0, 14.0, C_INK_DARK);
+            draw_blade(x, wait_y, 424.0, 48.0, 14.0, C_INK_DARK);
             draw_rectangle(x, wait_y, 4.0, 48.0, C_CRIMSON);
             let w_txt = match pb.phase {
                 PvpPhase::WaitingOppParry { .. } => "STRIKE SENT  //  OPPONENT PARRYING...",
-                _ => "OPPONENT'S TURN  //  READY TO PARRY [SPACE]",
+                _ if pb.my_parry_cd > 0 => "OPPONENT'S TURN  //  PARRY ON COOLDOWN (1T)",
+                _ => "OPPONENT'S TURN  //  WATCH PARRY KEY [E/V/A/Q]",
             };
             fonts.draw(w_txt, x + 16.0, wait_y + 30.0, 15, C_BONE);
         }
@@ -4462,6 +4932,7 @@ fn run_pvp_battle_frame(
     let card_h = 39.0;
     let gap = 5.0;
     let start_y = h - 22.0 - (pb.my_party.len() as f32 * (card_h + gap) - gap);
+    draw_parry_status_badge(pb.my_parry_cd, fonts, right_edge, start_y - 30.0);
     for (idx, m) in pb.my_party.iter().enumerate() {
         let active = idx == pb.my_active;
         let pw = if active { 244.0 } else { 220.0 };

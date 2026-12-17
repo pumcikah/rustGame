@@ -15,7 +15,8 @@ Grab the latest standalone build from **[GitHub Releases](https://github.com/pum
 ### Turn-Based Clash Combat (Shrine Gauntlet & Boss Rush)
 - **7 Elements**: `PHYS`, `FIRE`, `ICE`, `ELEC`, `WIND`, `SHDW`, and `ERTH` (erupting 3D basalt monoliths).
 - **Press-Turn / Persona Flow**: Exploit enemy weaknesses to knock them `DOWN!`, earn **`1 MORE!`**, chain **`Baton Pass (+25% DMG)`**, and trigger **`Hold Up / All-Out Attack`**.
-- **Real-Time Event (RTE) Clashes**: Time `[SPACE]` or Left-Click on the kinetic timing ring for **Strike Clashes** (`Perfect = 1.35× DMG + 4 SP`) and **Parry Clashes** (`Perfect = 0 DMG + instant Counter-Strike!`).
+- **Real-Time Event (RTE) Clashes**: Time `[SPACE]` or Left-Click on the kinetic timing ring for **Strike Clashes** (`Perfect = 1.35× DMG + 4 SP`), and hit the randomized prompted key (`E`, `V`, `A`, or `Q`) for **Parry Clashes** (`Perfect = 0 DMG + instant Counter-Strike!`, followed by a **1-turn Parry Cooldown**).
+- **Tactical Switch Inspector**: Hover any Vessel on the Switch screen to preview all 4 skills, live estimated damage/effects vs the current target, weaknesses, and SP costs before committing a switch or Baton Pass.
 - **Two Singleplayer Modes**: 4-encounter **Shrine Gauntlet** and 3-boss **High Sanctuary Boss Rush**.
 
 ![Boss Battle](docs/screenshots/boss_battle.png)
@@ -41,8 +42,9 @@ Grab the latest standalone build from **[GitHub Releases](https://github.com/pum
 ## Controls
 | Input | Action |
 |---|---|
-| `Mouse Click` / `1` `2` `3` `G` | Select Skills, Switch (Baton Pass), Items, or Guard |
-| `SPACE` / `Left-Click` | Time Strike Clash & Parry Clash rings |
+| `Mouse Click` / `1` `2` `3` `G` | Select Skills, Switch (hover to inspect skills/DMG/SP), Items, or Guard |
+| `SPACE` / `Left-Click` | Time Strike Clash & Finisher Clash rings |
+| `E` / `V` / `A` / `Q` | Time Parry Clash using the prompted key (1-turn cooldown after parry) |
 | `A` / `D` or `Left` / `Right` | Cycle enemy target |
 | `Q` / `E` | Orbit 3D camera (or spin Vessel in Vessel Forge) |
 | `Tab` | Scan enemy affinities |
