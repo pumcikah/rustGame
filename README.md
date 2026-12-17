@@ -7,8 +7,8 @@ A **PS2-inspired 3D low-poly Persona × Pokémon turn-based clash RPG** built in
 ## Download & Play (Windows — Zero Dependencies)
 
 Grab the latest standalone build from **[GitHub Releases](https://github.com/pumcikah/rustGame/releases/latest)**:
-- **[`Ashveil_Portable.zip`](https://github.com/pumcikah/rustGame/releases/download/v1.0.0/Ashveil_Portable.zip)** (`~1.6 MB`) — Unzip and double-click `Ashveil.exe` (or `Play Ashveil.bat`).
-- **[`Ashveil.exe`](https://github.com/pumcikah/rustGame/releases/download/v1.0.0/Ashveil.exe)** (`~3.6 MB`) — Single self-contained executable with all 3D models, PS2 textures, and GLSL shaders embedded inside (statically linked CRT — no Rust, Blender, or Visual C++ Redistributable needed).
+- **[`Ashveil_Portable.zip`](https://github.com/pumcikah/rustGame/releases/download/v1.0.1/Ashveil_Portable.zip)** (`~1.6 MB`) — Unzip and double-click `Ashveil.exe` (or `Play Ashveil.bat`).
+- **[`Ashveil.exe`](https://github.com/pumcikah/rustGame/releases/download/v1.0.1/Ashveil.exe)** (`~3.6 MB`) — Single self-contained executable with all 3D models, PS2 textures, and GLSL shaders embedded inside (statically linked CRT — no Rust, Blender, or Visual C++ Redistributable needed).
 
 ## Features
 
