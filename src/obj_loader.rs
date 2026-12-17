@@ -109,8 +109,9 @@ fn infer_texture_kind(mat_name: &str, model_hint: &str) -> TextureKind {
     }
 
     // Fighter material-to-PS2-texture mapping
-    if (model_hint == "ash_slime" || model_hint == "cinder_titan")
-        && (m.contains("obsidian") || m.contains("charcoal"))
+    if m.contains("magma")
+        || ((model_hint == "ash_slime" || model_hint == "cinder_titan" || model_hint == "magmarok")
+            && (m.contains("obsidian") || m.contains("charcoal")))
     {
         return TextureKind::MagmaCrust;
     }

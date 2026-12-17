@@ -1,6 +1,7 @@
 mod battle;
 mod custom_vessel;
 mod data;
+mod fusion;
 mod net_pvp;
 mod obj_loader;
 mod postfx;
@@ -13,7 +14,10 @@ use custom_vessel::{
     BackPart, CrownPart, StatDelta, TailPart, VesselBlueprint, VesselFinish, VesselFrame,
     WeaponPart, custom_vessel_save_path,
 };
-use data::all_playable_fighters;
+use data::canonical_vessel_catalog;
+use fusion::{
+    PREMADE_COUNT, RosterFusionState, fusion_save_path, is_fused_idx, premade_nature, preview_fusion,
+};
 use macroquad::prelude::*;
 use net_pvp::{DEFAULT_PVP_PORT, LanBrowser, NetEvent, PvpMsg, PvpSession, detect_local_ipv4};
 use obj_loader::LightingParams;
@@ -48,10 +52,57 @@ const C_SP_BLUE: Color = Color::new(0.28, 0.68, 0.92, 1.0);
 enum AppScreen {
     MainMenu,
     TeamSelect,
+    FusionAltar,
     VesselForge,
     PvpLobby,
     PvpBattle,
     Battle,
+}
+
+struct FusionAltarState {
+    pick_a: Option<usize>,
+    pick_b: Option<usize>,
+    reset_confirm_timer: f32,
+    toast_msg: String,
+    toast_timer: f32,
+    toast_is_err: bool,
+    impact_pulse: f32,
+    sparks: Vec<Spark3D>,
+    return_to: AppScreen,
+}
+
+impl FusionAltarState {
+    fn new() -> Self {
+        Self {
+            pick_a: Some(6), // Craghorn (Earth)
+            pick_b: Some(0), // Pyrokit (Fire) -> instant LAVA preview!
+            reset_confirm_timer: 0.0,
+            toast_msg: String::new(),
+            toast_timer: 0.0,
+            toast_is_err: false,
+            impact_pulse: 0.0,
+            sparks: Vec::new(),
+            return_to: AppScreen::MainMenu,
+        }
+    }
+
+    fn sanitize_picks(&mut self, fusion: &RosterFusionState) {
+        if self.pick_a.is_some_and(|i| i >= PREMADE_COUNT || fusion.is_sacrificed(i)) {
+            self.pick_a = None;
+        }
+        if self.pick_b.is_some_and(|i| i >= PREMADE_COUNT || fusion.is_sacrificed(i)) {
+            self.pick_b = None;
+        }
+        if self.pick_a.is_some() && self.pick_a == self.pick_b {
+            self.pick_b = None;
+        }
+    }
+
+    fn set_toast(&mut self, msg: impl Into<String>, is_err: bool) {
+        self.toast_msg = msg.into();
+        self.toast_timer = 3.0;
+        self.toast_is_err = is_err;
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -405,8 +456,11 @@ impl UiState {
 }
 
 struct SquadConfig {
+    /// Full canonical 17-Vessel catalog (0..9 Premades + 9..17 Nature-Combo Fusions)
     roster: Vec<Combatant>,
-    /// Indices into `roster` for Slots 1..=3 (`selected[0]` is Lead)
+    /// Persistent sacrifice & unlocked Nature-Combo fusion state (`roster_fusion.cfg`)
+    fusion: RosterFusionState,
+    /// Canonical indices into `roster` for Slots 1..=3 (`selected[0]` is Lead)
     selected: [usize; 3],
     /// Slot 4 is exclusively bound to the player's Forged Custom Vessel!
     custom_vessel: VesselBlueprint,
@@ -421,14 +475,88 @@ struct SquadConfig {
 impl SquadConfig {
     fn new() -> Self {
         let custom_vessel = VesselBlueprint::load_from_disk(custom_vessel_save_path());
-        Self {
-            roster: all_playable_fighters(),
-            selected: [0, 3, 5], // Pyrokit, Solblade, Umbrax + Slot 4 Custom Vessel!
+        let fusion = RosterFusionState::load_from_disk(fusion_save_path());
+        let mut s = Self {
+            roster: canonical_vessel_catalog(),
+            fusion,
+            selected: [0, 3, 6], // Pyrokit, Solblade, Craghorn + Slot 4 Custom Vessel!
             custom_vessel,
             inspected: None, // Showcase the player's Forged Custom Vessel immediately!
             active_slot: 0,
             boss_rush: false,
+        };
+        s.ensure_valid_selection();
+        s
+    }
+
+    fn available_roster_indices(&self) -> Vec<usize> {
+        self.fusion.available_indices()
+    }
+
+    fn ensure_valid_selection(&mut self) {
+        let avail = self.fusion.available_indices();
+        for slot in 0..3 {
+            if !avail.contains(&self.selected[slot]) {
+                if let Some(&pick) = avail
+                    .iter()
+                    .rev() // prefer unlocked fused vessels first!
+                    .find(|&&cand| !self.selected.contains(&cand))
+                {
+                    self.selected[slot] = pick;
+                } else if let Some(&fallback) = avail.first() {
+                    self.selected[slot] = fallback;
+                }
+            }
         }
+        // Deduplicate slots if two ended up equal
+        for i in 0..3 {
+            for j in (i + 1)..3 {
+                if self.selected[i] == self.selected[j] {
+                    if let Some(&pick) = avail.iter().find(|&&cand| !self.selected.contains(&cand)) {
+                        self.selected[j] = pick;
+                    }
+                }
+            }
+        }
+        if let Some(insp) = self.inspected {
+            if !avail.contains(&insp) {
+                self.inspected = Some(self.selected[0]);
+            }
+        }
+    }
+
+    fn save_fusion(&self) {
+        let _ = self.fusion.save_to_disk(fusion_save_path());
+    }
+
+    fn execute_fusion(&mut self, a: usize, b: usize) -> Result<fusion::FusionRecipe, &'static str> {
+        let recipe = self.fusion.execute_fusion(a, b)?;
+        // Immediately slot the newly awakened Nature-Combo Vessel into any sacrificed slot!
+        let mut placed = false;
+        for slot in 0..3 {
+            if self.selected[slot] == a || self.selected[slot] == b {
+                if !placed {
+                    self.selected[slot] = recipe.result_idx;
+                    placed = true;
+                } else {
+                    self.selected[slot] = usize::MAX;
+                }
+            }
+        }
+        if !placed {
+            self.selected[0] = recipe.result_idx;
+        }
+        self.ensure_valid_selection();
+        self.inspected = Some(recipe.result_idx);
+        self.save_fusion();
+        Ok(recipe)
+    }
+
+    fn reset_fusions(&mut self) {
+        self.fusion.reset();
+        self.selected = [0, 3, 6];
+        self.inspected = Some(6);
+        self.save_fusion();
     }
 
     fn custom_combatant(&self) -> Combatant {
@@ -507,6 +635,8 @@ struct ShotCfg {
     demo_clash: bool,
     demo_parry_clash: bool,
     demo_switch_hover: bool,
+    demo_fusion: bool,
+    demo_lava: bool,
     demo_custom_earth: bool,
     demo_pvp_colosseum: bool,
 }
@@ -520,6 +650,8 @@ fn parse_screenshot_arg() -> Option<ShotCfg> {
     let mut demo_clash = false;
     let mut demo_parry_clash = false;
     let mut demo_switch_hover = false;
+    let mut demo_fusion = false;
+    let mut demo_lava = false;
     let mut demo_custom_earth = false;
     let mut demo_pvp_colosseum = false;
     let mut i = 1;
@@ -530,6 +662,7 @@ fn parse_screenshot_arg() -> Option<ShotCfg> {
         } else if args[i] == "--screen" && i + 1 < args.len() {
             screen = match args[i + 1].as_str() {
                 "team" => AppScreen::TeamSelect,
+                "fusion" => AppScreen::FusionAltar,
                 "forge" => AppScreen::VesselForge,
                 "pvp-lobby" => AppScreen::PvpLobby,
                 "battle" => AppScreen::Battle,
@@ -560,6 +693,14 @@ fn parse_screenshot_arg() -> Option<ShotCfg> {
             demo_switch_hover = true;
             screen = AppScreen::Battle;
             i += 1;
+        } else if args[i] == "--demo-fusion" {
+            demo_fusion = true;
+            screen = AppScreen::FusionAltar;
+            i += 1;
+        } else if args[i] == "--demo-lava" {
+            demo_lava = true;
+            screen = AppScreen::Battle;
+            i += 1;
         } else if args[i] == "--demo-custom-earth" {
             demo_custom_earth = true;
             screen = AppScreen::Battle;
@@ -580,6 +721,8 @@ fn parse_screenshot_arg() -> Option<ShotCfg> {
         demo_clash,
         demo_parry_clash,
         demo_switch_hover,
+        demo_fusion,
+        demo_lava,
         demo_custom_earth,
         demo_pvp_colosseum,
     })
@@ -598,6 +741,7 @@ async fn main() {
     let mut postfx = PostFxPipeline::new(screen_width() as u32, screen_height() as u32);
     let mut squad = SquadConfig::new();
     let mut forge = ForgeState::new();
+    let mut fusion_ui = FusionAltarState::new();
     let mut pvp = PvpLobbyState::new();
     let shot_cfg = parse_screenshot_arg();
 
@@ -624,6 +768,16 @@ async fn main() {
             ui.reveal_all_affinities = true;
             battle.parry_cooldown = 1;
             ui.demo_switch_hover = Some(3.min(battle.party.len().saturating_sub(1)));
+        }
+        if cfg.demo_fusion {
+            fusion_ui.pick_a = Some(6); // Craghorn (Earth)
+            fusion_ui.pick_b = Some(0); // Pyrokit (Fire) -> Magmarok (Lava!)
+        }
+        if cfg.demo_lava {
+            if let Some(magma) = squad.roster.get(9).cloned() {
+                battle.party[0] = magma;
+                battle.active_party_idx = 0;
+            }
         }
         if cfg.demo_pvp_colosseum {
             pvp.callsign = "KuroHost".to_string();
@@ -706,6 +860,11 @@ async fn main() {
                     match action {
                         MenuAction::TeamCoord => {
                             screen = AppScreen::TeamSelect;
+                        }
+                        MenuAction::FusionAltar => {
+                            fusion_ui.return_to = AppScreen::MainMenu;
+                            fusion_ui.sanitize_picks(&squad.fusion);
+                            screen = AppScreen::FusionAltar;
                         }
                         MenuAction::VesselForge => {
                             forge.return_to = AppScreen::MainMenu;
@@ -813,7 +972,103 @@ async fn main() {
                     } else if next_screen == AppScreen::VesselForge {
                         forge.return_to = AppScreen::TeamSelect;
                         forge.editing_name = false;
+                    } else if next_screen == AppScreen::FusionAltar {
+                        fusion_ui.return_to = AppScreen::TeamSelect;
+                        fusion_ui.sanitize_picks(&squad.fusion);
                     }
+                    screen = next_screen;
+                }
+            }
+
+            AppScreen::FusionAltar => {
+                fusion_ui.impact_pulse = (fusion_ui.impact_pulse - raw_dt * 2.4).max(0.0);
+                fusion_ui.toast_timer = (fusion_ui.toast_timer - raw_dt).max(0.0);
+                fusion_ui.reset_confirm_timer = (fusion_ui.reset_confirm_timer - raw_dt).max(0.0);
+                fusion_ui.sanitize_picks(&squad.fusion);
+
+                for sk in &mut fusion_ui.sparks {
+                    sk.life -= raw_dt;
+                    sk.vel.y -= 7.2 * raw_dt;
+                    sk.pos += sk.vel * raw_dt;
+                }
+                fusion_ui.sparks.retain(|sk| sk.life > 0.0);
+
+                // Live 3D Ritual Fusion Altar Stage: Parent A (left) + Parent B (right) -> Fused Vessel (center elevated)!
+                let cam = Camera3D {
+                    position: vec3(0.0, 2.75, 8.65),
+                    up: vec3(0.0, 1.0, 0.0),
+                    target: vec3(0.0, 1.38, -0.45),
+                    fovy: 42.0_f32.to_radians(),
+                    projection: Projection::Perspective,
+                    render_target: Some(postfx.rt.clone()),
+                    ..Default::default()
+                };
+                let light = LightingParams::shrine_default(cam.position);
+
+                set_camera(&cam);
+                clear_background(C_BG_SKY);
+                draw_shrine_arena(&models, &light, 0.80, menu_elapsed);
+
+                if let Some(a) = fusion_ui.pick_a {
+                    if let Some(ua) = squad.roster.get(a) {
+                        draw_showcase_fighter(
+                            &models,
+                            ua,
+                            vec3(-1.38, 0.0, 1.35),
+                            0.42 + (menu_elapsed * 0.5).sin() * 0.14,
+                            false,
+                            &light,
+                            menu_elapsed,
+                        );
+                    }
+                }
+                if let Some(b) = fusion_ui.pick_b {
+                    if let Some(ub) = squad.roster.get(b) {
+                        draw_showcase_fighter(
+                            &models,
+                            ub,
+                            vec3(1.38, 0.0, 1.35),
+                            -0.42 - (menu_elapsed * 0.5).sin() * 0.14,
+                            false,
+                            &light,
+                            menu_elapsed + 1.1,
+                        );
+                    }
+                }
+                let preview_recipe = match (fusion_ui.pick_a, fusion_ui.pick_b) {
+                    (Some(a), Some(b)) => preview_fusion(a, b),
+                    _ => None,
+                };
+                if let Some(rec) = preview_recipe {
+                    if let Some(fused_unit) = squad.roster.get(rec.result_idx) {
+                        draw_showcase_fighter(
+                            &models,
+                            fused_unit,
+                            vec3(0.0, 0.55, -1.65),
+                            menu_elapsed * 0.65,
+                            true,
+                            &light,
+                            menu_elapsed * 1.15,
+                        );
+                    }
+                }
+                draw_spells_and_sparks_3d(&[], &fusion_ui.sparks);
+
+                set_default_camera();
+                clear_background(BLACK);
+                postfx.draw_to_screen(w, h, menu_elapsed, fusion_ui.impact_pulse, 0.0);
+
+                if let Some(next_screen) = draw_fusion_altar_ui(
+                    &mut squad,
+                    &mut fusion_ui,
+                    &fonts,
+                    w,
+                    h,
+                    mx,
+                    my,
+                    clicked,
+                    menu_elapsed,
+                ) {
                     screen = next_screen;
                 }
             }
@@ -1041,6 +1296,7 @@ async fn main() {
 #[derive(Debug, Clone, Copy)]
 enum MenuAction {
     TeamCoord,
+    FusionAltar,
     VesselForge,
     LocalPvp,
     QuickPlay,
@@ -1071,8 +1327,9 @@ fn draw_main_menu_ui(
     fonts.draw_display("ECLIPSE PACT", tx + 20.0, ty + 62.0, 30, C_CRIMSON_HI);
 
     // Menu Blades
-    let items: [(&str, &str, MenuAction); 6] = [
-        ("PLAY  //  VESSEL COORDINATION", "Assemble your 4-Vessel pact & enter the shrine", MenuAction::TeamCoord),
+    let items: [(&str, &str, MenuAction); 7] = [
+        ("PLAY  //  VESSEL COORDINATION", "Assemble your 4-Vessel pact (9+ Vessels & Fusions)", MenuAction::TeamCoord),
+        ("PACT FUSION ALTAR  //  NATURE COMBOS", "Sacrifice 2 Vessels forever to forge Lava, Blizzard, Plasma & more", MenuAction::FusionAltar),
         ("VESSEL FORGE  //  SLOT 4 EDITOR", "Craft your custom Vessel with wings, tails & weapons", MenuAction::VesselForge),
         ("LOCAL PVP  //  COLOSSEUM DUEL", "Host or join a LAN server on the Open Colosseum", MenuAction::LocalPvp),
         ("QUICK BATTLE  //  SHRINE GAUNTLET", "4 escalating encounters with your current pact", MenuAction::QuickPlay),
@@ -1080,16 +1337,16 @@ fn draw_main_menu_ui(
         ("QUIT", "Exit to desktop", MenuAction::Quit),
     ];
 
-    let base_y = h * 0.33;
+    let base_y = h * 0.295;
     let mut chosen = None;
     for (i, (label, sub, act)) in items.iter().enumerate() {
-        let bw = if i == 5 { 210.0 } else { 398.0 };
-        let bh = if i == 5 { 38.0 } else { 49.0 };
-        let y = base_y + i as f32 * 56.0;
+        let bw = if i == 6 { 210.0 } else { 418.0 };
+        let bh = if i == 6 { 36.0 } else { 45.0 };
+        let y = base_y + i as f32 * 51.0;
         let hov = mx >= tx && mx <= tx + bw && my >= y && my <= y + bh;
         let slide = if hov { 14.0 } else { 0.0 };
         let is_primary = i == 0;
-        let is_featured = i == 1 || i == 2;
+        let is_featured = i == 1 || i == 2 || i == 3;
 
         let fill = if hov {
             C_CRIMSON
@@ -1114,16 +1371,16 @@ fn draw_main_menu_ui(
                 bh,
                 16.0,
                 1.2,
-                if hov { C_BONE } else if i == 2 { C_CRIMSON_HI } else if i == 1 { C_ALLY_GOLD } else { C_CRIMSON },
+                if hov { C_BONE } else if i == 1 || i == 3 { C_CRIMSON_HI } else if i == 2 { C_ALLY_GOLD } else { C_CRIMSON },
             );
         }
 
-        fonts.draw(label, tx + slide + 18.0, y + 21.0, 17, C_BONE);
-        if i < 5 {
+        fonts.draw(label, tx + slide + 18.0, y + 20.0, 16, C_BONE);
+        if i < 6 {
             fonts.draw(
                 sub,
                 tx + slide + 18.0,
-                y + 39.0,
+                y + 37.0,
                 12,
                 if hov { C_BONE } else { C_MUTED },
             );
@@ -1204,24 +1461,36 @@ fn draw_team_coordination_ui(
         squad.boss_rush = !squad.boss_rush;
     }
 
-    // LEFT COLUMN: All 6 Playable Roster Vessels (assign to Slots 1-3)
+    // LEFT COLUMN: All Available Vessels (Surviving Premades + Awakened Nature-Combo Fusions!)
     let lx = 24.0;
-    let lw = 310.0;
-    let ly0 = 76.0;
-    let row_h = 68.0;
-    let gap = 8.0;
+    let lw = 326.0;
+    let ly0 = 74.0;
+    let avail = squad.available_roster_indices();
+    let row_h = if avail.len() > 7 { 50.0 } else { 62.0 };
+    let gap = 5.0;
 
-    fonts.draw("VESSEL ROSTER (SLOTS 1-3)", lx, ly0 - 8.0, 13, C_MUTED);
+    fonts.draw(
+        &format!(
+            "AVAILABLE VESSELS ({})  //  [X] FUSION ALTAR",
+            avail.len()
+        ),
+        lx,
+        ly0 - 8.0,
+        12,
+        C_MUTED,
+    );
     let mut clicked_roster = None;
     let mut hovered_roster = None;
-    for (idx, f) in squad.roster.iter().enumerate() {
-        let y = ly0 + idx as f32 * (row_h + gap);
+    for (row_i, &idx) in avail.iter().enumerate() {
+        let f = &squad.roster[idx];
+        let y = ly0 + row_i as f32 * (row_h + gap);
         let hov = mx >= lx && mx <= lx + lw && my >= y && my <= y + row_h;
         if hov {
             hovered_roster = Some(idx);
         }
         let in_slot = squad.slot_of(idx);
         let inspected = squad.inspected == Some(idx);
+        let fused = is_fused_idx(idx);
         let slide = if hov { 8.0 } else if inspected { 4.0 } else { 0.0 };
 
         draw_blade(
@@ -1229,34 +1498,43 @@ fn draw_team_coordination_ui(
             y,
             lw,
             row_h,
-            14.0,
+            12.0,
             if inspected { C_INK_HOVER } else { C_INK_CARD },
         );
-        draw_rectangle(lx + slide, y, 5.0, row_h, rgba(f.visual.primary));
+        draw_rectangle(
+            lx + slide,
+            y,
+            5.0,
+            row_h,
+            if fused { C_ALLY_GOLD } else { rgba(f.visual.primary) },
+        );
         if in_slot.is_some() {
-            draw_blade_outline(lx + slide, y, lw, row_h, 14.0, 1.5, C_ALLY_GOLD);
+            draw_blade_outline(lx + slide, y, lw, row_h, 12.0, 1.5, C_ALLY_GOLD);
         } else if inspected {
-            draw_blade_outline(lx + slide, y, lw, row_h, 14.0, 1.2, C_CRIMSON);
+            draw_blade_outline(lx + slide, y, lw, row_h, 12.0, 1.2, C_CRIMSON);
         }
 
-        fonts.draw(&f.name.to_uppercase(), lx + slide + 16.0, y + 24.0, 19, C_BONE);
-        fonts.draw(&f.role, lx + slide + 16.0, y + 42.0, 13, C_MUTED);
+        fonts.draw(&f.name.to_uppercase(), lx + slide + 14.0, y + 20.0, 17, C_BONE);
+        if fused {
+            let nw = fonts.measure(&f.name.to_uppercase(), 17, false).width;
+            fonts.draw("FUSED", lx + slide + 22.0 + nw, y + 19.0, 11, C_ALLY_GOLD);
+        }
         fonts.draw(
-            &format!("HP {}  SP {}  ATK {}  SPD {}", f.max_hp, f.max_sp, f.attack, f.speed),
-            lx + slide + 16.0,
-            y + 60.0,
-            12,
-            C_BONE,
+            &format!("{}  |  HP {}  ATK {}  SPD {}", f.role, f.max_hp, f.attack, f.speed),
+            lx + slide + 14.0,
+            y + row_h - 10.0,
+            11,
+            C_MUTED,
         );
 
         if let Some(slot) = in_slot {
             let badge = if slot == 0 { "LEAD #1" } else if slot == 1 { "ALLY #2" } else { "ALLY #3" };
-            draw_blade(lx + slide + lw - 96.0, y + 8.0, 78.0, 20.0, 6.0, if slot == 0 { C_ALLY_GOLD } else { C_CRIMSON });
+            draw_blade(lx + slide + lw - 92.0, y + 6.0, 74.0, 18.0, 6.0, if slot == 0 { C_ALLY_GOLD } else { C_CRIMSON });
             fonts.draw(
                 badge,
-                lx + slide + lw - 88.0,
-                y + 22.0,
-                12,
+                lx + slide + lw - 85.0,
+                y + 19.0,
+                11,
                 if slot == 0 { Color::new(0.05, 0.05, 0.07, 1.0) } else { C_BONE },
             );
         }
@@ -1270,6 +1548,23 @@ fn draw_team_coordination_ui(
     }
     if let Some(idx) = clicked_roster {
         squad.assign_to_squad(idx);
+    }
+
+    // Quick Fusion Altar button right below the roster list (or pressing X)
+    let fus_btn_y = (ly0 + avail.len() as f32 * (row_h + gap) + 6.0).min(h - 196.0);
+    let fus_hov = mx >= lx && mx <= lx + lw && my >= fus_btn_y && my <= fus_btn_y + 34.0;
+    draw_blade(
+        lx,
+        fus_btn_y,
+        lw,
+        34.0,
+        12.0,
+        if fus_hov { C_CRIMSON } else { C_INK_DARK },
+    );
+    draw_blade_outline(lx, fus_btn_y, lw, 34.0, 12.0, 1.3, C_ALLY_GOLD);
+    fonts.draw("X  //  OPEN PACT FUSION ALTAR", lx + 18.0, fus_btn_y + 22.0, 14, C_ALLY_GOLD);
+    if (fus_hov && clicked) || is_key_pressed(KeyCode::X) {
+        return Some(AppScreen::FusionAltar);
     }
 
     // RIGHT COLUMN: Inspected Vessel Tactical Dossier (Roster OR Slot 4 Forged Custom Vessel!)
@@ -1473,6 +1768,437 @@ fn draw_team_coordination_ui(
 
     if (go_hov && clicked) || is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space) {
         return Some(AppScreen::Battle);
+    }
+
+    None
+}
+
+/// Live 3D Pact Fusion Altar UI: Permanently sacrifice 2 Premade Vessels to awaken a Nature-Combo Vessel!
+#[allow(clippy::too_many_arguments)]
+fn draw_fusion_altar_ui(
+    squad: &mut SquadConfig,
+    fui: &mut FusionAltarState,
+    fonts: &FontSet,
+    w: f32,
+    h: f32,
+    mx: f32,
+    my: f32,
+    clicked: bool,
+    elapsed: f32,
+) -> Option<AppScreen> {
+    // Top Header Bar
+    let hw = 510.0;
+    let hx = w * 0.5 - hw * 0.5;
+    draw_blade(hx, 14.0, hw, 42.0, 14.0, C_INK_DARK);
+    draw_rectangle(hx, 14.0, 4.0, 42.0, C_CRIMSON);
+    fonts.draw_display("PACT FUSION ALTAR", hx + 18.0, 43.0, 25, C_BONE);
+    fonts.draw("SACRIFICE 2 PREMADES -> NATURE COMBO", hx + 236.0, 39.0, 12, C_ALLY_GOLD);
+
+    // Back Button (Top-Left)
+    let bk_hov = mx >= 24.0 && mx <= 138.0 && my >= 16.0 && my <= 48.0;
+    draw_blade(24.0, 16.0, 114.0, 32.0, 10.0, if bk_hov { C_INK_HOVER } else { C_INK_DARK });
+    fonts.draw("ESC  BACK", 36.0, 37.0, 15, C_BONE);
+    if (bk_hov && clicked) || is_key_pressed(KeyCode::Escape) {
+        return Some(fui.return_to);
+    }
+
+    // RESET ROSTER BUTTON (Top-Right, 2-click safety confirm!)
+    let rw_btn = 248.0;
+    let rx_btn = w - 24.0 - rw_btn;
+    let rst_hov = mx >= rx_btn && mx <= rx_btn + rw_btn && my >= 16.0 && my <= 48.0;
+    let confirming = fui.reset_confirm_timer > 0.0;
+    let has_fusions = !squad.fusion.sacrificed.is_empty();
+    let rst_fill = if confirming {
+        C_CRIMSON_HI
+    } else if rst_hov && has_fusions {
+        C_CRIMSON
+    } else {
+        C_INK_DARK
+    };
+    draw_right_plaque(rx_btn, 16.0, rw_btn, 32.0, 10.0, rst_fill);
+    draw_right_plaque_outline(
+        rx_btn,
+        16.0,
+        rw_btn,
+        32.0,
+        10.0,
+        1.2,
+        if confirming { C_ALLY_GOLD } else if has_fusions { C_CRIMSON } else { C_HAIRLINE },
+    );
+    let rst_lbl = if confirming {
+        "CLICK AGAIN: RESTORE ALL 9!"
+    } else if has_fusions {
+        "RESET ROSTER (UNDO FUSIONS)"
+    } else {
+        "ROSTER INTACT (9/9 PREMADE)"
+    };
+    fonts.draw(
+        rst_lbl,
+        rx_btn + 20.0,
+        37.0,
+        13,
+        if confirming || has_fusions { C_BONE } else { C_MUTED },
+    );
+    if rst_hov && clicked && has_fusions {
+        if confirming {
+            squad.reset_fusions();
+            fui.reset_confirm_timer = 0.0;
+            fui.pick_a = Some(6);
+            fui.pick_b = Some(0);
+            fui.impact_pulse = 0.65;
+            spawn_hit_sparks(&mut fui.sparks, vec3(0.0, 1.4, -1.6), C_ALLY_GOLD, 28, elapsed);
+            fui.set_toast("ROSTER RESTORED! ALL 9 PREMADE VESSELS RECLAIMED.", false);
+        } else {
+            fui.reset_confirm_timer = 4.0;
+        }
+    }
+
+    // LEFT COLUMN: All 9 Premade Vessels (surviving can be clicked as Sacrifice A / B; lost ones show SACRIFICED!)
+    let lx = 24.0;
+    let lw = 332.0;
+    let ly0 = 76.0;
+    let row_h = 54.0;
+    let gap = 6.0;
+    let alive_premades = PREMADE_COUNT - squad.fusion.sacrificed.len();
+    fonts.draw(
+        &format!(
+            "PREMADE VESSELS ({}/{} ALIVE  •  {} FUSED)",
+            alive_premades,
+            PREMADE_COUNT,
+            squad.fusion.unlocked_fusions.len()
+        ),
+        lx,
+        ly0 - 8.0,
+        12,
+        C_MUTED,
+    );
+
+    for i in 0..PREMADE_COUNT {
+        let f = &squad.roster[i];
+        let y = ly0 + i as f32 * (row_h + gap);
+        let sac = squad.fusion.is_sacrificed(i);
+        let is_a = fui.pick_a == Some(i);
+        let is_b = fui.pick_b == Some(i);
+        let hov = !sac && mx >= lx && mx <= lx + lw && my >= y && my <= y + row_h;
+        let slide = if is_a || is_b { 8.0 } else if hov { 5.0 } else { 0.0 };
+        let nat = premade_nature(i);
+        let nat_col = rgba(nat.color_rgba());
+
+        let fill = if sac {
+            Color::new(0.05, 0.05, 0.06, 0.72)
+        } else if is_a || is_b || hov {
+            C_INK_HOVER
+        } else {
+            C_INK_CARD
+        };
+        draw_blade(lx + slide, y, lw, row_h, 12.0, fill);
+        draw_rectangle(
+            lx + slide,
+            y,
+            5.0,
+            row_h,
+            if sac { Color::new(0.32, 0.14, 0.16, 0.7) } else { nat_col },
+        );
+        if is_a {
+            draw_blade_outline(lx + slide, y, lw, row_h, 12.0, 1.6, C_ALLY_GOLD);
+        } else if is_b {
+            draw_blade_outline(lx + slide, y, lw, row_h, 12.0, 1.6, C_CRIMSON_HI);
+        }
+
+        fonts.draw(
+            &f.name.to_uppercase(),
+            lx + slide + 14.0,
+            y + 22.0,
+            17,
+            if sac { Color::new(0.45, 0.44, 0.46, 0.8) } else { C_BONE },
+        );
+        fonts.draw(
+            &format!("{}  •  {}", nat.short_label(), f.role),
+            lx + slide + 14.0,
+            y + 42.0,
+            12,
+            if sac { Color::new(0.38, 0.36, 0.38, 0.75) } else { nat_col },
+        );
+
+        let badge = if sac {
+            Some(("SACRIFICED", C_CRIMSON))
+        } else if is_a {
+            Some(("VESSEL A", C_ALLY_GOLD))
+        } else if is_b {
+            Some(("VESSEL B", C_CRIMSON_HI))
+        } else {
+            None
+        };
+        if let Some((b_txt, b_col)) = badge {
+            let bw = 88.0;
+            draw_blade(lx + slide + lw - bw - 14.0, y + 14.0, bw, 22.0, 6.0, b_col);
+            let dark_txt = is_a;
+            fonts.draw(
+                b_txt,
+                lx + slide + lw - bw - 6.0,
+                y + 29.0,
+                11,
+                if dark_txt { Color::new(0.05, 0.05, 0.07, 1.0) } else { C_BONE },
+            );
+        }
+
+        if hov && clicked {
+            if is_a {
+                fui.pick_a = None;
+            } else if is_b {
+                fui.pick_b = None;
+            } else if fui.pick_a.is_none() {
+                fui.pick_a = Some(i);
+            } else if fui.pick_b.is_none() {
+                fui.pick_b = Some(i);
+            } else {
+                // Cycle oldest pick smoothly
+                fui.pick_a = fui.pick_b;
+                fui.pick_b = Some(i);
+            }
+        }
+    }
+
+    // Unlocked Fusions Counter Strip at bottom-left
+    let unl_y = h - 98.0;
+    draw_blade(lx, unl_y, lw, 72.0, 12.0, C_INK_DARK);
+    draw_rectangle(lx, unl_y, 4.0, 72.0, C_ALLY_GOLD);
+    fonts.draw("AWAKENED NATURE COMBOS:", lx + 14.0, unl_y + 18.0, 11, C_ALLY_GOLD);
+    if squad.fusion.unlocked_fusions.is_empty() {
+        fonts.draw("None forged yet — combine 2 natures!", lx + 14.0, unl_y + 39.0, 12, C_MUTED);
+        fonts.draw("Ex: Craghorn (ERTH) + Pyrokit (FIRE) = LAVA", lx + 14.0, unl_y + 57.0, 11, C_BONE);
+    } else {
+        let names: Vec<String> = squad
+            .fusion
+            .unlocked_fusions
+            .iter()
+            .filter_map(|&idx| squad.roster.get(idx).map(|u| u.name.to_uppercase()))
+            .collect();
+        fonts.draw(&names.join(" • "), lx + 14.0, unl_y + 40.0, 13, C_BONE);
+        fonts.draw(
+            "Equipped automatically in Vessel Coordination & PvP!",
+            lx + 14.0,
+            unl_y + 58.0,
+            11,
+            C_HP_OK,
+        );
+    }
+
+    // RIGHT COLUMN: Live Nature Combo Result Dossier (or Recipe Guide)
+    let rw = 368.0;
+    let rx = w - 24.0 - rw;
+    let ry = 76.0;
+    let rh = 520.0;
+    draw_right_plaque(rx, ry, rw, rh, 16.0, C_INK_DARK);
+
+    let fusion_check = match (fui.pick_a, fui.pick_b) {
+        (Some(a), Some(b)) => Some((a, b, squad.fusion.can_fuse(a, b), preview_fusion(a, b))),
+        _ => None,
+    };
+
+    if let Some((_, _, ref check_res, Some(recipe))) = fusion_check {
+        let f = &squad.roster[recipe.result_idx];
+        let can_do = check_res.is_ok();
+        draw_right_plaque_outline(rx, ry, rw, rh, 16.0, 1.5, if can_do { C_ALLY_GOLD } else { C_CRIMSON });
+        draw_rectangle(w - 28.0, ry, 4.0, rh, rgba(f.visual.primary));
+
+        // Nature Combo Formula Banner
+        draw_rectangle(rx + 18.0, ry + 14.0, rw - 34.0, 26.0, C_CRIMSON);
+        fonts.draw_display(recipe.formula_label, rx + 28.0, ry + 34.0, 18, C_BONE);
+
+        fonts.draw_display(&f.name.to_uppercase(), rx + 24.0, ry + 76.0, 34, C_ALLY_GOLD);
+        fonts.draw(&f.role, rx + 24.0, ry + 96.0, 13, C_BONE);
+        fonts.draw(recipe.flavor, rx + 24.0, ry + 113.0, 10, C_MUTED);
+
+        // Stat Bars (Boss-Tier Fusion Stats!)
+        let stats = [
+            ("HP", f.max_hp, 210, C_HP_OK),
+            ("SP", f.max_sp, 90, C_SP_BLUE),
+            ("ATK", f.attack, 36, C_CRIMSON_HI),
+            ("DEF", f.defense, 28, C_BONE),
+            ("SPD", f.speed, 30, C_ALLY_GOLD),
+        ];
+        let mut sy = ry + 128.0;
+        for (lbl, val, maxv, col) in stats {
+            fonts.draw(lbl, rx + 24.0, sy + 12.0, 12, C_MUTED);
+            let bx = rx + 62.0;
+            let bw = rw - 120.0;
+            let r = (val as f32 / maxv as f32).clamp(0.0, 1.0);
+            draw_rectangle(bx, sy + 4.0, bw, 7.0, C_INK_CARD);
+            draw_rectangle(bx, sy + 4.0, bw * r, 7.0, col);
+            fonts.draw(&format!("{}", val), bx + bw + 10.0, sy + 12.0, 12, C_BONE);
+            sy += 19.0;
+        }
+
+        // Affinities
+        let mut weaks = Vec::new();
+        let mut strongs = Vec::new();
+        for el in Element::ALL {
+            match f.affinity_for(el) {
+                Affinity::Weak => weaks.push(el.short_label()),
+                Affinity::Resist => strongs.push(format!("{} RS", el.short_label())),
+                Affinity::Null => strongs.push(format!("{} NULL", el.short_label())),
+                Affinity::Neutral => {}
+            }
+        }
+        let aff_y = sy + 8.0;
+        draw_line(rx + 22.0, aff_y - 4.0, w - 36.0, aff_y - 4.0, 1.0, C_HAIRLINE);
+        fonts.draw(
+            &format!("WEAK: {}", if weaks.is_empty() { "None".to_string() } else { weaks.join(" / ") }),
+            rx + 24.0,
+            aff_y + 12.0,
+            12,
+            C_CRIMSON_HI,
+        );
+        fonts.draw(
+            &format!("GUARD: {}", if strongs.is_empty() { "None".to_string() } else { strongs.join(" / ") }),
+            rx + 24.0,
+            aff_y + 29.0,
+            12,
+            C_SP_BLUE,
+        );
+
+        // All 4 Signature Skills
+        let mut sky = aff_y + 46.0;
+        fonts.draw("SIGNATURE SKILLS", rx + 24.0, sky - 3.0, 11, C_MUTED);
+        for sk in &f.skills {
+            draw_rectangle(rx + 22.0, sky + 4.0, rw - 40.0, 44.0, C_INK_CARD);
+            draw_rectangle(rx + 22.0, sky + 4.0, 4.0, 44.0, rgba(sk.element.color_rgba()));
+            fonts.draw(sk.name, rx + 34.0, sky + 20.0, 15, C_BONE);
+            let cost = if sk.sp_cost == 0 {
+                format!("{}  FREE", sk.element.short_label())
+            } else {
+                format!("{}  {} SP", sk.element.short_label(), sk.sp_cost)
+            };
+            let cw = fonts.measure(&cost, 12, false).width;
+            fonts.draw(&cost, w - 44.0 - cw, sky + 20.0, 12, rgba(sk.element.color_rgba()));
+            fonts.draw(sk.description, rx + 34.0, sky + 38.0, 11, C_MUTED);
+            sky += 50.0;
+        }
+    } else {
+        draw_right_plaque_outline(rx, ry, rw, rh, 16.0, 1.2, C_HAIRLINE);
+        fonts.draw_display("NATURE COMBO RECIPES", rx + 24.0, ry + 40.0, 24, C_ALLY_GOLD);
+        fonts.draw("Select 2 premade Vessels with DIFFERENT", rx + 24.0, ry + 64.0, 13, C_BONE);
+        fonts.draw("elemental natures on the left to preview!", rx + 24.0, ry + 82.0, 13, C_MUTED);
+
+        let recipes = [
+            ("EARTH + FIRE", "LAVA  ->  MAGMAROK", C_CRIMSON_HI),
+            ("ICE + WIND", "BLIZZARD  ->  GLACIALIS", C_SP_BLUE),
+            ("ELEC + FIRE", "PLASMA  ->  PLASMAVEX", C_ALLY_GOLD),
+            ("EARTH + WIND", "SANDSTORM  ->  DUNEWRAITH", rgba(Element::Earth.color_rgba())),
+            ("SHADOW + FIRE", "HELLFIRE  ->  ASHREAPER", C_CRIMSON_HI),
+            ("ELEC + ICE", "SUPERCONDUCTOR  ->  CRYOSTAT", C_SP_BLUE),
+            ("SHADOW + OTHER", "OBSIDIAN  ->  UMBRALITH", C_CRIMSON),
+            ("THERMAL MIX", "STEAM  ->  VAPORION", C_BONE),
+        ];
+        let mut rcy = ry + 114.0;
+        for (pair, res, col) in recipes {
+            draw_rectangle(rx + 22.0, rcy, rw - 42.0, 42.0, C_INK_CARD);
+            draw_rectangle(rx + 22.0, rcy, 4.0, 42.0, col);
+            fonts.draw(pair, rx + 34.0, rcy + 17.0, 12, C_MUTED);
+            fonts.draw(res, rx + 34.0, rcy + 34.0, 14, col);
+            rcy += 48.0;
+        }
+    }
+
+    // BOTTOM CENTER: Sacrifice Warning + SACRIFICE & FUSE CTA!
+    let cta_w = 404.0;
+    let cta_h = 48.0;
+    let cta_x = w * 0.5 - cta_w * 0.5;
+    let cta_y = h - 78.0;
+
+    if let Some((a, b, ref check_res, _)) = fusion_check {
+        let name_a = squad.roster[a].name.to_uppercase();
+        let name_b = squad.roster[b].name.to_uppercase();
+        match check_res {
+            Ok(recipe) => {
+                let res_name = squad.roster[recipe.result_idx].name.to_uppercase();
+                let warn = format!(
+                    "WARNING: PERMANENTLY SACRIFICES {} & {}!",
+                    name_a, name_b
+                );
+                let ww = fonts.measure(&warn, 12, false).width;
+                draw_blade(
+                    w * 0.5 - (ww + 28.0) * 0.5,
+                    cta_y - 25.0,
+                    ww + 28.0,
+                    20.0,
+                    8.0,
+                    Color::new(0.05, 0.05, 0.07, 0.90),
+                );
+                fonts.draw(&warn, w * 0.5 - ww * 0.5, cta_y - 11.0, 12, C_CRIMSON_HI);
+
+                let hov = mx >= cta_x && mx <= cta_x + cta_w && my >= cta_y && my <= cta_y + cta_h;
+                let slide = if hov { 6.0 } else { 0.0 };
+                draw_blade(
+                    cta_x + slide,
+                    cta_y,
+                    cta_w,
+                    cta_h,
+                    16.0,
+                    if hov { C_CRIMSON_HI } else { C_CRIMSON },
+                );
+                draw_blade_outline(cta_x + slide, cta_y, cta_w, cta_h, 16.0, 1.8, C_ALLY_GOLD);
+                let lbl = format!("SACRIFICE & FORGE {}  [ENTER]", res_name);
+                let ld = fonts.measure(&lbl, 21, true);
+                fonts.draw_display(
+                    &lbl,
+                    cta_x + slide + (cta_w - ld.width) * 0.5,
+                    cta_y + 32.0,
+                    21,
+                    C_BONE,
+                );
+
+                if (hov && clicked) || is_key_pressed(KeyCode::Enter) {
+                    if let Ok(done) = squad.execute_fusion(a, b) {
+                        fui.pick_a = None;
+                        fui.pick_b = None;
+                        fui.impact_pulse = 1.0;
+                        spawn_hit_sparks(&mut fui.sparks, vec3(0.0, 1.5, -1.6), C_ALLY_GOLD, 36, elapsed);
+                        spawn_hit_sparks(&mut fui.sparks, vec3(0.0, 1.5, -1.6), C_CRIMSON_HI, 28, elapsed + 0.5);
+                        fui.set_toast(
+                            format!(
+                                "AWAKENED {} [{}]! {} & {} LOST FOREVER (RESETTABLE).",
+                                squad.roster[done.result_idx].name.to_uppercase(),
+                                done.combo_name,
+                                name_a,
+                                name_b
+                            ),
+                            false,
+                        );
+                    }
+                }
+            }
+            Err(reason) => {
+                draw_blade(cta_x, cta_y, cta_w, cta_h, 16.0, C_INK_DARK);
+                draw_blade_outline(cta_x, cta_y, cta_w, cta_h, 16.0, 1.2, C_CRIMSON);
+                let rd = fonts.measure(reason, 13, false);
+                fonts.draw(reason, w * 0.5 - rd.width * 0.5, cta_y + 29.0, 13, C_CRIMSON_HI);
+            }
+        }
+    } else {
+        draw_blade(cta_x, cta_y, cta_w, cta_h, 16.0, C_INK_DARK);
+        draw_blade_outline(cta_x, cta_y, cta_w, cta_h, 16.0, 1.0, C_HAIRLINE);
+        let hint = "SELECT TWO PREMADE VESSELS TO PREVIEW NATURE COMBO";
+        let hd = fonts.measure(hint, 13, false);
+        fonts.draw(hint, w * 0.5 - hd.width * 0.5, cta_y + 29.0, 13, C_MUTED);
+    }
+
+    // Toast Notification Banner
+    if fui.toast_timer > 0.0 && !fui.toast_msg.is_empty() {
+        let tw = 560.0;
+        let tx = w * 0.5 - tw * 0.5;
+        let ty = 66.0;
+        draw_blade(tx, ty, tw, 32.0, 12.0, Color::new(0.06, 0.06, 0.08, 0.94));
+        draw_rectangle(tx, ty, 4.0, 32.0, if fui.toast_is_err { C_CRIMSON } else { C_ALLY_GOLD });
+        let td = fonts.measure(&fui.toast_msg, 13, false);
+        fonts.draw(
+            &fui.toast_msg,
+            w * 0.5 - td.width * 0.5,
+            ty + 21.0,
+            13,
+            if fui.toast_is_err { C_CRIMSON_HI } else { C_ALLY_GOLD },
+        );
     }
 
     None

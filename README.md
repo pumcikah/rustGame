@@ -7,8 +7,8 @@ A **PS2-inspired 3D low-poly Persona × Pokémon turn-based clash RPG** built in
 ## Download & Play (Windows — Zero Dependencies)
 
 Grab the latest standalone build from **[GitHub Releases](https://github.com/pumcikah/rustGame/releases/latest)**:
-- **[`Ashveil_Portable.zip`](https://github.com/pumcikah/rustGame/releases/download/v1.0.1/Ashveil_Portable.zip)** (`~1.6 MB`) — Unzip and double-click `Ashveil.exe` (or `Play Ashveil.bat`).
-- **[`Ashveil.exe`](https://github.com/pumcikah/rustGame/releases/download/v1.0.1/Ashveil.exe)** (`~3.6 MB`) — Single self-contained executable with all 3D models, PS2 textures, and GLSL shaders embedded inside (statically linked CRT — no Rust, Blender, or Visual C++ Redistributable needed).
+- **[`Ashveil_Portable.zip`](https://github.com/pumcikah/rustGame/releases/download/v1.1.0/Ashveil_Portable.zip)** (`~1.9 MB`) — Unzip and double-click `Ashveil.exe` (or `Play Ashveil.bat`).
+- **[`Ashveil.exe`](https://github.com/pumcikah/rustGame/releases/download/v1.1.0/Ashveil.exe)** (`~4.5 MB`) — Single self-contained executable with all 3D models, PS2 textures, and GLSL shaders embedded inside (statically linked CRT — no Rust, Blender, or Visual C++ Redistributable needed).
 
 ## Features
 
@@ -21,12 +21,19 @@ Grab the latest standalone build from **[GitHub Releases](https://github.com/pum
 
 ![Boss Battle](docs/screenshots/boss_battle.png)
 
-### 4-Vessel Pact & 3D Vessel Forge (Slot 4 Editor)
-- Assemble a **4-Vessel Pact**: 3 roster Vessels (`Pyrokit`, `Voltgeist`, `Aqualynx`, `Solblade`, `Mossfang`, `Umbrax`) plus **Slot 4**, exclusively bound to your **Forged Custom Vessel**.
+### 4-Vessel Pact, 9 Premade Vessels & 3D Vessel Forge (Slot 4 Editor)
+- Assemble a **4-Vessel Pact**: 3 roster Vessels from **9 premade Vessels** (`Pyrokit`, `Voltgeist`, `Aqualynx`, `Solblade`, `Mossfang`, `Umbrax`, `Craghorn`, `Zephyra`, `Cryovex`) or your **Awakened Nature-Combo Fusions**, plus **Slot 4**, exclusively bound to your **Forged Custom Vessel**.
 - **Real Trade-Off Customization**: Choose from **4 Base Chassis** (`Imp`, `Golem`, `Acolyte`, `Knight`), **Back**, **Tail**, **Crown**, **Weapon**, and **Finish Palette**. Every part modifies `HP / SP / ATK / DEF / SPD`, elemental affinities (`Weak / Resist / Null`), and unlocks matching combat skills.
 - Auto-saves your blueprint and custom designation to `custom_vessel.cfg` right beside `Ashveil.exe`.
 
 ![Vessel Forge](docs/screenshots/vessel_forge.png)
+
+### Pact Fusion Altar (Permanent Sacrifice Nature Combos)
+- Permanently sacrifice any **2 premade Vessels** with different elemental natures at the live 3D **Pact Fusion Altar** to awaken **8 boss-tier Nature-Combo Vessels** (playable in both Singleplayer and Local LAN PvP):
+  - **Earth + Fire = LAVA** (`Magmarok`) • **Ice + Wind = BLIZZARD** (`Glacialis`) • **Electric + Fire = PLASMA** (`Plasmavex`) • **Earth + Wind = SANDSTORM** (`Dunewraith`) • **Shadow + Fire = HELLFIRE** (`Ashreaper`) • **Electric + Ice = SUPERCONDUCTOR** (`Cryostat`) • **Shadow + Nature = OBSIDIAN** (`Umbralith`) • **Thermal Mix = STEAM** (`Vaporion`).
+- Sacrifices persist to `roster_fusion.cfg` beside `Ashveil.exe`, with a 2-click **`RESET ROSTER`** button in the altar to restore all 9 original premade Vessels anytime.
+
+![Pact Fusion Altar](docs/screenshots/fusion_altar.png)
 
 ### Local LAN PvP (Open Colosseum)
 - **Zero-Config LAN Discovery**: Click **`LOCAL PVP // COLOSSEUM DUEL`** → **`HOST LAN SERVER (PORT 7878)`**. Your LAN IP is shown on screen and broadcast automatically on UDP `7879` so friends on the same Wi-Fi/LAN can **1-click Join** (or connect directly by IP).

@@ -97,6 +97,63 @@ impl ModelLibrary {
                 include_str!("../assets/models/cinder_titan.obj"),
                 include_str!("../assets/models/cinder_titan.mtl"),
             ),
+            // 3 Expanded Premade Vessels
+            (
+                "craghorn",
+                include_str!("../assets/models/craghorn.obj"),
+                include_str!("../assets/models/craghorn.mtl"),
+            ),
+            (
+                "zephyra",
+                include_str!("../assets/models/zephyra.obj"),
+                include_str!("../assets/models/zephyra.mtl"),
+            ),
+            (
+                "cryovex",
+                include_str!("../assets/models/cryovex.obj"),
+                include_str!("../assets/models/cryovex.mtl"),
+            ),
+            // 8 Bespoke Nature-Combo Fusion Vessels
+            (
+                "magmarok",
+                include_str!("../assets/models/magmarok.obj"),
+                include_str!("../assets/models/magmarok.mtl"),
+            ),
+            (
+                "glacialis",
+                include_str!("../assets/models/glacialis.obj"),
+                include_str!("../assets/models/glacialis.mtl"),
+            ),
+            (
+                "plasmavex",
+                include_str!("../assets/models/plasmavex.obj"),
+                include_str!("../assets/models/plasmavex.mtl"),
+            ),
+            (
+                "dunewraith",
+                include_str!("../assets/models/dunewraith.obj"),
+                include_str!("../assets/models/dunewraith.mtl"),
+            ),
+            (
+                "ashreaper",
+                include_str!("../assets/models/ashreaper.obj"),
+                include_str!("../assets/models/ashreaper.mtl"),
+            ),
+            (
+                "cryostat",
+                include_str!("../assets/models/cryostat.obj"),
+                include_str!("../assets/models/cryostat.mtl"),
+            ),
+            (
+                "umbralith",
+                include_str!("../assets/models/umbralith.obj"),
+                include_str!("../assets/models/umbralith.mtl"),
+            ),
+            (
+                "vaporion",
+                include_str!("../assets/models/vaporion.obj"),
+                include_str!("../assets/models/vaporion.mtl"),
+            ),
             // Modular Vessel Forge Base Frames (4 enemy archetypes)
             (
                 "frame_imp",
